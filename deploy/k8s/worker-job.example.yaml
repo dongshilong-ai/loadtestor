@@ -1,0 +1,72 @@
+# Representative worker Job. The coordinator renders an equivalent Job per run
+# (see internal/coordinator/jobspec.go); this file illustrates the rendered
+# shape for manual testing and is NOT applied verbatim in production. The run
+# id, seed, and endpoint values below are placeholders.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: run-example
+  namespace: loadtest
+  labels:
+    app.kubernetes.io/name: loadtest-worker
+    loadtest/run-id: run-example
+spec:
+  completions: 2
+  parallelism: 2
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loadtest-worker
+        loadtest/run-id: run-example
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: worker
+          image: REPLACE_WORKER_IMAGE
+          env:
+            - name: RUN_ID
+              value: run-example
+            - name: SEED
+              value: "1"
+            - name: ENDPOINTS
+              value: "10.0.0.1:9876,10.0.0.2:9876"
+            - name: CAPTURE_DIR
+              value: /captures
+            - name: WORKER_SPEC
+              value: /config/shards.json
+            # Stable completion index annotation on Kubernetes 1.28+. On older
+            # clusters fall back to controller.kubernetes.io/pod-index.
+            - name: JOB_COMPLETION_INDEX
+              valueFrom:
+                fieldRef:
+                  fieldPath: "metadata.annotations['batch.kubernetes.io/job-completion-index']"
+          volumeMounts:
+            - name: captures
+              mountPath: /captures
+            - name: shards
+              mountPath: /config
+        - name: capture
+          image: REPLACE_CAPTURE_IMAGE
+          command: ["/capture.sh"]
+          env:
+            - name: ENDPOINTS
+              value: "10.0.0.1:9876,10.0.0.2:9876"
+            - name: CAPTURE_DIR
+              value: /captures
+            - name: ROTATE_MB
+              value: "100"
+          securityContext:
+            capabilities:
+              add: ["NET_RAW"]
+          volumeMounts:
+            - name: captures
+              mountPath: /captures
+      volumes:
+        - name: captures
+          persistentVolumeClaim:
+            claimName: loadtest-captures
+        - name: shards
+          configMap:
+            name: shards

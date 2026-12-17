@@ -45,6 +45,12 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}/status", h.getRunStatus)
 	mux.HandleFunc("POST /api/v1/runs/{id}/stop", h.stopRun)
 
+	// Liveness/readiness endpoint for Kubernetes probes.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok"))
+	})
+
 	// Static editor UI. More specific /api/v1 patterns above take precedence.
 	mux.Handle("GET /", http.FileServerFS(web.FS))
 

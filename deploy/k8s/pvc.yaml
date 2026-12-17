@@ -1,0 +1,17 @@
+# ReadWriteMany (RWX) is required: the API Deployment, worker Jobs, and the
+# capture sidecar all mount this same volume concurrently, and the parser Job
+# writes alongside them. Most block-storage CSI drivers only support
+# ReadWriteOnce, so set storageClassName to a class backed by shared filesystem
+# storage (e.g. EFS, NFS, CephFS, Filestore) that actually supports RWX.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: loadtest-captures
+  namespace: loadtest
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: REPLACE_RWX_STORAGE_CLASS
+  resources:
+    requests:
+      storage: 50Gi
