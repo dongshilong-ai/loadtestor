@@ -5,3 +5,4 @@
 *.test
 coverage.out
 web/node_modules/
+.DS_Store
