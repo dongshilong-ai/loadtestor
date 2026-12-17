@@ -45,6 +45,38 @@ export function shortId(id: string | null | undefined): string {
   return id ? id.slice(0, 8) : "";
 }
 
+// Compact human count, e.g. 300000000 -> "300M", 1500000 -> "1.5M", 5000 -> "5K".
+export function formatCountShort(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  const units: Array<[number, string]> = [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (const [base, suffix] of units) {
+    if (abs >= base) {
+      const rounded = Math.round((n / base) * 10) / 10;
+      const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+      return `${text}${suffix}`;
+    }
+  }
+  return String(n);
+}
+
+// Parse a count with optional k/m/b suffix and thousands separators:
+// "300M", "1.5m", "250k", "300,000,000", "1 000 000".
+export function parseCountInput(input: string): number {
+  const cleaned = input.trim().replace(/[,\s]/g, "").toLowerCase();
+  if (!cleaned) return NaN;
+  const match = /^([0-9]*\.?[0-9]+)([kmb])?$/.exec(cleaned);
+  if (!match) return NaN;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value)) return NaN;
+  const mult = match[2] === "b" ? 1e9 : match[2] === "m" ? 1e6 : match[2] === "k" ? 1e3 : 1;
+  return Math.round(value * mult);
+}
+
 export function parseEndpoints(raw: string): string[] {
   return raw
     .split(/[\n,]+/)

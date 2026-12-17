@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -16,7 +17,16 @@ import {
 import { api } from "../api";
 import type { Plan } from "../types";
 import { errorMessage, useNotifier } from "../notify";
-import { formatDuration, formatNum, parseEndpoints, shortId } from "../format";
+import {
+  formatCountShort,
+  formatDuration,
+  formatNum,
+  parseCountInput,
+  parseEndpoints,
+  shortId,
+} from "../format";
+
+const QUICK_SIZES = ["10K", "100K", "1M", "10M", "300M"];
 
 export default function RunLauncher({
   open,
@@ -32,7 +42,7 @@ export default function RunLauncher({
   const [plans, setPlans] = useState<Plan[]>([]);
   const [planId, setPlanId] = useState("");
   const [name, setName] = useState("");
-  const [target, setTarget] = useState("100000");
+  const [target, setTarget] = useState("1M");
   const [workers, setWorkers] = useState("4");
   const [ratePerWorker, setRatePerWorker] = useState("500");
   const [endpoints, setEndpoints] = useState("10.0.0.1:9000");
@@ -43,7 +53,7 @@ export default function RunLauncher({
   useEffect(() => {
     if (!open) return;
     setName("");
-    setTarget("100000");
+    setTarget("1M");
     setWorkers("4");
     setRatePerWorker("500");
     setEndpoints("10.0.0.1:9000");
@@ -73,7 +83,7 @@ export default function RunLauncher({
     Number.isFinite(ratePerWorkerNum) && ratePerWorkerNum > 0
       ? Number(workers) * ratePerWorkerNum
       : 0;
-  const targetNum = Number(target);
+  const targetNum = parseCountInput(target);
   const duration = rate > 0 && targetNum > 0 ? Math.ceil(targetNum / rate) : 0;
 
   const submit = async (event: FormEvent) => {
@@ -84,7 +94,7 @@ export default function RunLauncher({
       return;
     }
     if (!Number.isFinite(targetNum) || targetNum <= 0) {
-      notify("Target messages must be positive", "error");
+      notify("Target messages must be positive (e.g. 300M, 1.5m, 250k)", "error");
       return;
     }
     const workerNum = Number(workers);
@@ -160,11 +170,15 @@ export default function RunLauncher({
             >
               <TextField
                 label="Target messages"
-                type="number"
                 value={target}
                 onChange={(event) => setTarget(event.target.value)}
                 size="small"
-                inputProps={{ min: 1, step: 1 }}
+                placeholder="300M, 1.5m, 250k"
+                helperText={
+                  targetNum > 0
+                    ? `= ${formatNum(targetNum)} messages · ${formatCountShort(targetNum)}`
+                    : "Use k / m / b suffixes"
+                }
                 required
               />
               <TextField
@@ -187,6 +201,28 @@ export default function RunLauncher({
                 required
               />
             </Box>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              sx={{ mt: -0.5 }}
+            >
+              <Typography variant="caption" color="text.secondary">
+                Quick sizes:
+              </Typography>
+              {QUICK_SIZES.map((size) => (
+                <Chip
+                  key={size}
+                  size="small"
+                  label={size}
+                  variant={target === size ? "filled" : "outlined"}
+                  color={target === size ? "primary" : "default"}
+                  onClick={() => setTarget(size)}
+                />
+              ))}
+            </Stack>
             <TextField
               label="Endpoints"
               value={endpoints}
@@ -217,7 +253,7 @@ export default function RunLauncher({
                   </Typography>
                   <Typography variant="body2">
                     Estimated duration: <strong>{formatDuration(duration)}</strong> for{" "}
-                    {formatNum(targetNum)} messages
+                    {formatNum(targetNum)} messages ({formatCountShort(targetNum)})
                   </Typography>
                 </Stack>
               ) : (
