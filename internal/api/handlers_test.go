@@ -550,6 +550,38 @@ func TestValidateUnmatchedPlaceholder(t *testing.T) {
 	}
 }
 
+func TestValidateRefFallback(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{
+		ID: tmplID, Name: "cancel", Protocol: "fix", Body: "35=F\x0141={OrigClOrdID}\x01",
+	}
+	fs.rules[ruleID] = store.RuleRecord{
+		ID: ruleID, TemplateID: tmplID, Field: "OrigClOrdID", Type: "ref",
+		Params: map[string]any{
+			"ref_field":       "ClOrdID",
+			"fallback_prefix": "ORD",
+			"fallback_start":  float64(1),
+			"fallback_step":   float64(1),
+		},
+	}
+	h := NewRouter(fs)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+tmplID+"/validate", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	body := decode[struct {
+		Valid  bool   `json:"valid"`
+		Sample string `json:"sample"`
+	}](t, rec)
+	if !body.Valid || body.Sample == "" {
+		t.Fatalf("body = %+v, want valid sample", body)
+	}
+	if !strings.Contains(body.Sample, "\x0141=ORD1\x01") {
+		t.Fatalf("sample %q missing fallback tag 41=ORD1", body.Sample)
+	}
+}
+
 func TestValidateBadProtocol(t *testing.T) {
 	fs := newFakeStore()
 	fs.templates[tmplID] = store.TemplateRecord{

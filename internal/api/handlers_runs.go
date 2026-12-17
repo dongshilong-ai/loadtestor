@@ -200,11 +200,12 @@ func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, tota
 		rulesBy[it.TemplateID] = rm
 	}
 	cat, _ := h.store.GetInstrumentCatalog(ctx)
+	resolver := generate.NewMixResolver(mix, templates, rulesBy, generate.Catalog(cat), seed, 0, 0)
 
 	const samples = 100
 	var sum float64
 	for i := 0; i < samples; i++ {
-		c := generate.Context{Seed: seed, Shard: 0, Index: int64(i)}
+		c := generate.Context{Seed: seed, Shard: 0, Index: int64(i), Ref: resolver}
 		tid, e := generate.SelectTemplate(mix, c)
 		if e != nil {
 			return 0, 0, 0, e

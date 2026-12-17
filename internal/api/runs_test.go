@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
+	"example.com/loadtest/internal/generate"
 	"example.com/loadtest/internal/model"
 	"example.com/loadtest/internal/store"
 )
@@ -524,6 +526,63 @@ func TestPlanRunTrafficEstimate(t *testing.T) {
 	}
 	if got.EstPcapBytes <= got.EstPayloadBytes {
 		t.Errorf("est_pcap_bytes = %d should exceed payload %d", got.EstPcapBytes, got.EstPayloadBytes)
+	}
+}
+
+// seedSelectingOrderThenCancel finds a seed whose first index selects tmplID and
+// which selects tmplID2 somewhere in the first 100 sampled indices. This keeps
+// the "nearest prior order" reference resolvable for every sampled index.
+func seedSelectingOrderThenCancel(t *testing.T, mix model.Mix) int64 {
+	t.Helper()
+	for seed := int64(1); seed < 100000; seed++ {
+		tid, err := generate.SelectTemplate(mix, generate.Context{Seed: seed, Shard: 0, Index: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tid != tmplID {
+			continue
+		}
+		for i := int64(1); i < 100; i++ {
+			ctid, err := generate.SelectTemplate(mix, generate.Context{Seed: seed, Shard: 0, Index: i})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ctid == tmplID2 {
+				return seed
+			}
+		}
+	}
+	t.Fatal("no seed selects an order at index 0 and a cancel in the sample window")
+	return 0
+}
+
+func TestPlanRunTrafficEstimateWithOrderReference(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "new", Protocol: "fix", Body: "35=D\x0111={ClOrdID}\x01"}
+	fs.templates[tmplID2] = store.TemplateRecord{ID: tmplID2, Name: "cancel", Protocol: "fix", Body: "35=F\x0111={ClOrdID}\x0141={OrigClOrdID}\x01"}
+	fs.rules[ruleID] = store.RuleRecord{ID: ruleID, TemplateID: tmplID, Field: "ClOrdID", Type: "seq", Params: map[string]any{"prefix": "ORD", "start": 1.0, "step": 1.0}}
+	fs.rules[ruleID2] = store.RuleRecord{ID: ruleID2, TemplateID: tmplID2, Field: "ClOrdID", Type: "seq", Params: map[string]any{"prefix": "CXL", "start": 1.0, "step": 1.0}}
+	cancelRefRuleID := "22222222-5555-4555-8555-555555555555"
+	fs.rules[cancelRefRuleID] = store.RuleRecord{
+		ID: cancelRefRuleID, TemplateID: tmplID2, Field: "OrigClOrdID", Type: "ref",
+		Params: map[string]any{"ref_field": "ClOrdID", "template_id": tmplID, "mode": "previous"},
+	}
+	mix := model.Mix{Items: []model.MixItem{
+		{TemplateID: tmplID, Weight: 1},
+		{TemplateID: tmplID2, Weight: 1},
+	}}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "mix", Items: mix.Items}
+
+	seed := seedSelectingOrderThenCancel(t, mix)
+	h := NewRouterWithRuns(fs, nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		fmt.Sprintf(`{"target_rate":100,"duration_sec":10,"worker_count":2,"seed":%d,"mix_id":"%s"}`, seed, mixID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	if got.AvgMessageBytes <= 0 {
+		t.Fatalf("avg_message_bytes = %v, want > 0", got.AvgMessageBytes)
 	}
 }
 

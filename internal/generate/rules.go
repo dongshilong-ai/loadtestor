@@ -13,10 +13,15 @@ import (
 	"example.com/loadtest/internal/model"
 )
 
+// RefFunc resolves a cross-message field reference for the given context. It
+// returns the referenced value and whether a match was found.
+type RefFunc func(ctx Context, refField, templateID, mode string, maxLookback int64) (any, bool)
+
 type Context struct {
 	Seed  int64
 	Shard int
 	Index int64
+	Ref   RefFunc
 }
 
 type Catalog map[string]map[string]any
@@ -44,9 +49,44 @@ func ApplyRule(r model.Rule, ctx Context, catalog Catalog) any {
 		return applyLookup(r, catalog)
 	case "timestamp":
 		return applyTimestamp(r)
+	case "ref":
+		return applyRef(r, ctx)
 	default:
 		return nil
 	}
+}
+
+// applyRef resolves a reference to a previously generated message's field. When
+// no resolver is available or it finds no match, a deterministic fallback (if
+// configured) is produced so validation/preview can still render a value.
+func applyRef(r model.Rule, ctx Context) any {
+	refField := "ClOrdID"
+	if s, ok := r.Params["ref_field"].(string); ok && s != "" {
+		refField = s
+	}
+	templateID, _ := r.Params["template_id"].(string)
+	mode := "previous"
+	if s, ok := r.Params["mode"].(string); ok && s != "" {
+		mode = s
+	}
+	maxLookback := int64(1000)
+	if f, ok := toFloat(r.Params["max_lookback"]); ok && f > 0 {
+		maxLookback = int64(f)
+	}
+
+	if ctx.Ref != nil {
+		if v, ok := ctx.Ref(ctx, refField, templateID, mode, maxLookback); ok {
+			return v
+		}
+	}
+
+	prefix, _ := r.Params["fallback_prefix"].(string)
+	if prefix == "" {
+		return nil
+	}
+	start, _ := toFloat(r.Params["fallback_start"])
+	step, _ := toFloat(r.Params["fallback_step"])
+	return prefix + strconv.FormatInt(int64(start+float64(ctx.Index)*step), 10)
 }
 
 func newRNG(ctx Context, field string) *rand.Rand {

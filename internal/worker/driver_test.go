@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -288,6 +289,88 @@ func TestMixRenderer(t *testing.T) {
 	}
 	if again != got {
 		t.Fatalf("render not deterministic: %q != %q", again, got)
+	}
+}
+
+func TestMixRendererResolvesPriorOrderClOrdID(t *testing.T) {
+	shard := model.Shard{ID: 2, Seed: 7, StartIndex: 0}
+	mix := model.Mix{ID: "mix", Items: []model.MixItem{
+		{TemplateID: "neworder", Weight: 1},
+		{TemplateID: "cancel", Weight: 1},
+	}}
+	templates := map[string]model.Template{
+		"neworder": {ID: "neworder", Body: "35=D\x0111={ClOrdID}\x01"},
+		"cancel":   {ID: "cancel", Body: "35=F\x0111={ClOrdID}\x0141={OrigClOrdID}\x01"},
+	}
+	rules := map[string]map[string]model.Rule{
+		"neworder": {
+			"ClOrdID": {Type: "seq", Params: map[string]any{"prefix": "ORD", "start": 1.0, "step": 1.0}},
+		},
+		"cancel": {
+			"ClOrdID": {Type: "seq", Params: map[string]any{"prefix": "CXL", "start": 1.0, "step": 1.0}},
+			"OrigClOrdID": {Type: "ref", Params: map[string]any{
+				"ref_field":       "ClOrdID",
+				"template_id":     "neworder",
+				"mode":            "previous",
+				"fallback_prefix": "FB",
+				"fallback_start":  1.0,
+				"fallback_step":   1.0,
+			}},
+		},
+	}
+
+	render := MixRenderer(shard, mix, templates, rules, generate.Catalog(nil))
+
+	var cancelIdx int64 = -1
+	var want string
+	firstOrder := int64(-1)
+	for i := int64(0); i < 100000 && cancelIdx < 0; i++ {
+		tid, err := generate.SelectTemplate(mix, generate.Context{Seed: shard.Seed, Shard: shard.ID, Index: i})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tid == "neworder" {
+			if firstOrder < 0 {
+				firstOrder = i
+			}
+			continue
+		}
+		if firstOrder < 0 {
+			continue
+		}
+		cancelIdx = i
+		for j := i - 1; j >= 0; j-- {
+			jtid, err := generate.SelectTemplate(mix, generate.Context{Seed: shard.Seed, Shard: shard.ID, Index: j})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if jtid == "neworder" {
+				want = "ORD" + strconv.FormatInt(j+1, 10)
+				break
+			}
+		}
+	}
+	if cancelIdx < 0 || want == "" {
+		t.Fatalf("could not find a cancel index after an order (cancel=%d want=%q)", cancelIdx, want)
+	}
+
+	msg, err := render(cancelIdx)
+	if err != nil {
+		t.Fatalf("render(%d): %v", cancelIdx, err)
+	}
+	if !strings.Contains(msg, "\x0141="+want+"\x01") {
+		t.Fatalf("render(%d)=%q, want tag 41=%s from nearest prior order", cancelIdx, msg, want)
+	}
+	if strings.Contains(msg, "\x0141=FB") {
+		t.Fatalf("render(%d)=%q used fallback instead of resolver", cancelIdx, msg)
+	}
+
+	again, err := render(cancelIdx)
+	if err != nil {
+		t.Fatalf("render(%d) again: %v", cancelIdx, err)
+	}
+	if again != msg {
+		t.Fatalf("render not deterministic: %q != %q", again, msg)
 	}
 }
 

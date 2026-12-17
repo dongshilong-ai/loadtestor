@@ -29,8 +29,9 @@ type RenderFunc func(index int64) (string, error)
 // rules/catalog. Each index is rendered with a generate.Context carrying the
 // shard's seed and ID.
 func MixRenderer(shard model.Shard, mix model.Mix, templates map[string]model.Template, rulesByTemplate map[string]map[string]model.Rule, catalog generate.Catalog) RenderFunc {
+	resolver := generate.NewMixResolver(mix, templates, rulesByTemplate, catalog, shard.Seed, shard.ID, shard.StartIndex)
 	return func(index int64) (string, error) {
-		ctx := generate.Context{Seed: shard.Seed, Shard: shard.ID, Index: index}
+		ctx := generate.Context{Seed: shard.Seed, Shard: shard.ID, Index: index, Ref: resolver}
 		tid, err := generate.SelectTemplate(mix, ctx)
 		if err != nil {
 			return "", err
