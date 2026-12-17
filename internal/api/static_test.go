@@ -60,6 +60,34 @@ func TestStaticRunsUI(t *testing.T) {
 	}
 }
 
+func TestStaticEventsUI(t *testing.T) {
+	h := NewRouter(newFakeStore())
+
+	index := do(t, h, http.MethodGet, "/", "")
+	if index.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, body %s", index.Code, index.Body)
+	}
+	html := index.Body.String()
+	if !strings.Contains(html, "Events") {
+		t.Fatalf("index is missing the Events panel: %q", html)
+	}
+	if !strings.Contains(html, `id="events-list"`) {
+		t.Fatalf("index is missing the events list container: %q", html)
+	}
+
+	js := do(t, h, http.MethodGet, "/app.js", "")
+	if js.Code != http.StatusOK {
+		t.Fatalf("GET /app.js status = %d, body %s", js.Code, js.Body)
+	}
+	script := js.Body.String()
+	if !strings.Contains(script, "/events") {
+		t.Fatalf("app.js does not fetch run events")
+	}
+	if !strings.Contains(script, "no events yet") {
+		t.Fatalf("app.js is missing the empty-events message")
+	}
+}
+
 func TestStaticAPIRoutesStillWork(t *testing.T) {
 	h := NewRouter(newFakeStore())
 

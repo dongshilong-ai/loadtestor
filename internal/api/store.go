@@ -35,6 +35,9 @@ type Store interface {
 	UpdateRunState(ctx context.Context, id, state string) error
 	InsertShards(ctx context.Context, shards []store.ShardRecord) error
 	ListShards(ctx context.Context, runID string) ([]store.ShardRecord, error)
+
+	AddEvent(ctx context.Context, e store.EventRecord) error
+	ListEvents(ctx context.Context, runID string, limit int) ([]store.EventRecord, error)
 }
 
 var _ Store = (*store.DB)(nil)

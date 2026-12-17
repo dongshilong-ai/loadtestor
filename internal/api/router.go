@@ -44,6 +44,8 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}", h.getRun)
 	mux.HandleFunc("GET /api/v1/runs/{id}/status", h.getRunStatus)
 	mux.HandleFunc("POST /api/v1/runs/{id}/stop", h.stopRun)
+	mux.HandleFunc("POST /api/v1/runs/{id}/events", h.createEvent)
+	mux.HandleFunc("GET /api/v1/runs/{id}/events", h.listEvents)
 
 	// Liveness/readiness endpoint for Kubernetes probes.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

@@ -573,6 +573,7 @@ async function loadStatus() {
     const st = await api("GET", "/api/v1/runs/" + id + "/status");
     if (state.selectedRunID !== id) return;
     renderStatus(st);
+    await loadEvents();
     if (POLL_STATES.has(st.state)) {
       stopPolling();
       state.pollTimer = setTimeout(loadStatus, POLL_MS);
@@ -584,6 +585,50 @@ async function loadStatus() {
     showError(errEl, err);
     stopPolling();
   }
+}
+
+function formatEventTime(ts) {
+  if (!ts) return "";
+  const date = new Date(ts);
+  if (isNaN(date.getTime())) return String(ts);
+  return date.toLocaleTimeString();
+}
+
+async function loadEvents() {
+  const id = state.selectedRunID;
+  if (!id) return;
+  const errEl = document.getElementById("events-error");
+  clear(errEl);
+  try {
+    const events = (await api("GET", "/api/v1/runs/" + id + "/events?limit=50")) || [];
+    if (state.selectedRunID !== id) return;
+    renderEvents(events);
+  } catch (err) {
+    if (state.selectedRunID !== id) return;
+    showError(errEl, err);
+  }
+}
+
+function renderEvents(events) {
+  const container = document.getElementById("events-list");
+  container.textContent = "";
+  if (events.length === 0) {
+    const p = document.createElement("p");
+    p.className = "meta";
+    p.textContent = "no events yet";
+    container.appendChild(p);
+    return;
+  }
+  container.appendChild(
+    buildTable(
+      [
+        { label: "time", render: (e) => formatEventTime(e.ts) },
+        { label: "level", key: "level" },
+        { label: "message", key: "message" },
+      ],
+      events
+    )
+  );
 }
 
 function renderStatus(st) {
