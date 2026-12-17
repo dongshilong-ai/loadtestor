@@ -1,0 +1,117 @@
+package generate
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseTemplate(t *testing.T) {
+	body := "35=D\x0111={ClOrdID}\x0155={Symbol}\x0138={Qty}"
+	toks, err := ParseTemplate(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toks) != 4 {
+		t.Fatalf("got %d tokens", len(toks))
+	}
+	if toks[1].Placeholder != "ClOrdID" {
+		t.Fatalf("got %q", toks[1].Placeholder)
+	}
+	if toks[0].Text != "35=D" {
+		t.Fatalf("got %q", toks[0].Text)
+	}
+	if toks[1].Text != "\x0111=" {
+		t.Fatalf("got %q", toks[1].Text)
+	}
+}
+
+func TestParseBinaryTemplate(t *testing.T) {
+	toks, err := ParseTemplate("0102{OrderID}0A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toks) != 3 || toks[1].Placeholder != "OrderID" {
+		t.Fatalf("got %+v", toks)
+	}
+}
+
+func TestParseFixedSuffixLiteral(t *testing.T) {
+	toks, err := ParseTemplate("35=D\x0111={ClOrdID}-SUF\x0155={Symbol}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toks) != 4 {
+		t.Fatalf("got %d tokens: %+v", len(toks), toks)
+	}
+	if toks[2].Text != "-SUF" || toks[2].Placeholder != "" {
+		t.Fatalf("got %+v", toks[2])
+	}
+	if toks[3].Text != "\x0155=" || toks[3].Placeholder != "Symbol" {
+		t.Fatalf("got %+v", toks[3])
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	if _, err := ParseTemplate("11={ClOrdID"); err == nil {
+		t.Fatal("expected error for unmatched {")
+	}
+
+	invalid := []string{
+		"11=ClOrdID}",
+		"35=D\x0111={A}{B}",
+		"35=D\x0111={A",
+	}
+	for _, body := range invalid {
+		if _, err := ParseTemplate(body); err == nil {
+			t.Errorf("expected error for %q", body)
+		}
+	}
+}
+
+func TestParseTemplateReconstruction(t *testing.T) {
+	tests := []struct {
+		name   string
+		body   string
+		values map[string]string
+		want   string
+	}{
+		{
+			name:   "fix",
+			body:   "35=D\x0111={ClOrdID}\x0155={Symbol}\x0138={Qty}",
+			values: map[string]string{"ClOrdID": "abc", "Symbol": "AAPL", "Qty": "100"},
+			want:   "35=D\x0111=abc\x0155=AAPL\x0138=100",
+		},
+		{
+			name:   "binary",
+			body:   "0102{OrderID}0A",
+			values: map[string]string{"OrderID": "abc"},
+			want:   "0102abc0A",
+		},
+		{
+			name:   "fixed suffix",
+			body:   "35=D\x0111={ClOrdID}-SUF\x0155={Symbol}",
+			values: map[string]string{"ClOrdID": "abc", "Symbol": "AAPL"},
+			want:   "35=D\x0111=abc-SUF\x0155=AAPL",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			toks, err := ParseTemplate(tt.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var got strings.Builder
+			for _, tok := range toks {
+				got.WriteString(tok.Text)
+				if tok.Placeholder != "" {
+					got.WriteString(tt.values[tok.Placeholder])
+				}
+			}
+			if got.String() != tt.want {
+				t.Fatalf("got %q, want %q", got.String(), tt.want)
+			}
+		})
+	}
+}
