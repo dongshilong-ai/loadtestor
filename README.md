@@ -1,0 +1,257 @@
+# LoadTest — Network-Capture-Driven FIX/LME Load Testing
+
+A Kubernetes-native load & performance testing tool for **FIX** and **LME proprietary binary**
+traffic. It validates exchange turnaround (`order → acknowledgement → trade`) under extreme
+volume (target ~300M/day, stress ceiling ~1B/day) **without per-message application
+telemetry**.
+
+> **Core idea: capture the wire, compute later.** Generate real orders from deterministic
+> templates, capture the traffic with a `tcpdump` sidecar in each worker pod, then correlate
+> packets offline into per-order turnaround and FIX/BIN percentiles.
+
+- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- One-page slide: [`docs/slides/architecture-onepager.pdf`](docs/slides/architecture-onepager.pdf)
+- Detailed design + plan: [`docs/plans/`](docs/plans)
+
+---
+
+## How it works
+
+```
+UI (test definition & reporting)
+  → Backend Orchestrator (spin up/down workers, inject user/endpoint/credentials, monitor)
+    → Kubernetes cluster (worker Jobs / pods + shared PV)
+      → Workers (claim slices, send FIX/BIN traffic, tcpdump → pcap)
+        → SUT (FIX + BIN gateway endpoints)
+
+capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
+```
+
+- **Deterministic generation**: messages are built from templates + per-field rules, chosen
+  by a weighted plan. Output is a pure function of `(seed, shard, index)`.
+- **Work slices**: a run is split into claimable slices (plan id, username, endpoint, message
+  range, rate). Workers atomically claim a slice, process it, mark it done, and **exit when
+  no slices remain**.
+- **Single-clock turnaround**: send and receive are captured on the same pod NIC, so no
+  cross-host clock skew.
+- **Bounded storage**: pcap is parsed in waves and deleted; only Parquet records + aggregates
+  are retained.
+
+### Domain model
+
+| Concept | Meaning |
+|---|---|
+| **Template** | A FIX (SOH) or binary message with `{placeholders}`, plus its field rules. |
+| **Rule** | One field's value mechanism: increase/decrease (`seq`), range (`int_range`/`decimal_range`), list (`choice`/`weighted`), `normal`/`lookup`/`timestamp`, or **`ref`** (e.g. `OrigClOrdID` → a prior order's `ClOrdID`, previous or random). |
+| **Plan** | A weighted mix of templates (pure content; no load settings). |
+| **Run** | A plan + `target_messages` + `worker_count` + `rate_per_worker` → derived `target_rate` and `duration`. Work is split into slices. |
+| **Slice** | A claimable unit carrying plan id, username, endpoint, message range and rate. |
+| **Stats** | Per protocol (FIX / BIN): mean, min, max, p50/p80/p90/p99 turnaround. |
+
+---
+
+## Repository layout
+
+```
+cmd/api                 REST API + embedded UI server
+cmd/worker              claim-loop worker (config file + password file)
+internal/model          domain types
+internal/store          PostgreSQL schema + access (runs, slices, per-protocol stats, ...)
+internal/generate       template parsing, field rules (incl. ref), renderer, plan mix
+internal/worker         shard planner, rate scheduler, driver, claim loop + HTTP client
+internal/capture        tcpdump argv + drop-stat parsing
+internal/coordinator    state machine, RunSpec/Job builder, client-go + no-op orchestrators
+internal/api            HTTP handlers, router, Store + RunService seams
+web                     React + MUI SPA (Vite), embedded via go:embed
+deploy/k8s              plain Kubernetes manifests (incl. examples/)
+deploy/helm/loadtest    Helm chart: API + scaled worker Job + shared ConfigMap/Secret
+docs                    architecture, design/plan, slides
+```
+
+---
+
+## Prerequisites
+
+- **Go 1.27+**
+- **Node 20+ / npm** (only to rebuild the UI; a built `web/dist` is committed)
+- **PostgreSQL 14+** (17 tested)
+- Optional for cluster runs: **Docker**, **kubectl**, **Helm 3.16+**, and a Kubernetes cluster
+  (1.28+, RWX StorageClass for the shared volume)
+- Optional for capture: `tcpdump` with `NET_RAW`
+
+---
+
+## Quickstart (local)
+
+### 1. Database
+
+```bash
+createdb loadtest_dev
+```
+
+### 2. Run the API + UI
+
+```bash
+export PG_DSN="postgres://localhost:5432/loadtest_dev?sslmode=disable"
+PORT=8080 ORCHESTRATOR=noop go run ./cmd/api
+```
+
+Open **http://localhost:8080**. Schema migrations run automatically on startup.
+(`ORCHESTRATOR=noop` keeps runs local; `ORCHESTRATOR=k8s` enables the client-go orchestrator.)
+
+Rebuild the UI after frontend changes (a built `web/dist` is already committed):
+
+```bash
+make web-build   # cd web && npm ci && npm run build
+```
+
+### 3. Define a test in the UI
+
+1. **Templates** → *New template* (e.g. `35=D|11={ClOrdID}|55={Symbol}|38={Qty}`) and add rules
+   (`ClOrdID` = Increase, `Symbol` = Random from list, `Qty` = Random from range). For
+   cancel/amend, add an `OrigClOrdID` rule of type **Reference previous order**.
+2. **Plans** → create a weighted mix of templates. Use **Lifecycle preview** to see
+   New → Cancel/Amend references.
+3. **Runs** → *New run*: pick the plan, enter **target messages** (accepts `300M`, `1.5m`,
+   `250k`), worker count, rate per worker, and endpoints. Launch.
+4. **Runs → View** shows start/end, duration, messages, shards, events, and **FIX/BIN**
+   turnaround stats; the plan page lists its runs.
+
+### 4. Run a worker locally
+
+Create a password file and a worker config (the slice supplies plan/user/endpoint; the config
+supplies the password file location and API URL):
+
+```bash
+printf 's3cr3t\n' > /tmp/pw.txt
+cat > /tmp/worker.json <<'JSON'
+{
+  "apiBaseUrl": "http://localhost:8080",
+  "runId": "<RUN_ID>",
+  "passwordFile": "/tmp/pw.txt",
+  "mode": "simulate",
+  "pollIntervalSeconds": 1,
+  "requestTimeoutSeconds": 10,
+  "simulateMaxMessages": 1000
+}
+JSON
+
+POD_NAME=worker-1 WORKER_CONFIG=/tmp/worker.json go run ./cmd/worker
+```
+
+The worker claims slices until none remain, then exits `0`. Start several with different
+`POD_NAME`s to simulate multiple workers.
+
+### 5. Check progress
+
+```bash
+curl "http://localhost:8080/api/v1/runs/<RUN_ID>/slices/status"
+# {"total":6,"pending":0,"claimed":0,"done":6,"failed":0,"processed":6,"percent":100}
+```
+
+---
+
+## Run in Kubernetes (Helm)
+
+Build and push an image that contains both binaries (`/api` and `/worker`), then:
+
+```bash
+helm install loadtest ./deploy/helm/loadtest \
+  --namespace loadtest --create-namespace \
+  --set fullnameOverride=loadtest \
+  --set image.repository=<your/loadtest> --set image.tag=<tag> \
+  --set api.pgDsn='postgres://user:pass@postgres:5432/loadtest?sslmode=disable'
+```
+
+Create a run (UI or API), then launch workers for that run:
+
+```bash
+helm upgrade --install loadtest ./deploy/helm/loadtest --namespace loadtest \
+  --reuse-values \
+  --set worker.runId=<RUN_ID> \
+  --set worker.replicas=<WORKER_COUNT>
+```
+
+The chart renders a **worker Job** with `completions`/`parallelism = worker.replicas` (only
+when `worker.runId` is set), a shared **ConfigMap** (`worker.json`, mounted at
+`/etc/loadtest/worker.json`), a **password Secret** (mounted at
+`/etc/loadtest/secrets/password`), an optional RWX **PVC**, and an optional **tcpdump
+sidecar**. Workers drain the slice queue and exit, so the Job completes automatically.
+
+```bash
+kubectl port-forward svc/loadtest-api 8080:80 -n loadtest
+curl "http://localhost:8080/api/v1/runs/<RUN_ID>/slices/status"
+```
+
+See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all values.
+
+---
+
+## Configuration (API environment)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8080` | API listen port |
+| `PG_DSN` | — | PostgreSQL DSN (migrations run on startup) |
+| `ORCHESTRATOR` | `noop` | `noop` (local) or `k8s` (client-go Job orchestrator) |
+| `WORKER_IMAGE` | — | Image used for worker Jobs when orchestrating |
+| `CAPTURE_IMAGE` | — | tcpdump sidecar image |
+| `PVC_NAME` | — | Shared capture/Parquet PVC |
+| `CAPTURE_DIR` | `/captures` | Mount path for captures |
+
+---
+
+## API reference (selected)
+
+| Method / path | Purpose |
+|---|---|
+| `GET/POST /api/v1/templates`, `PUT/DELETE /api/v1/templates/{id}` | Message templates |
+| `POST /api/v1/templates/{id}/validate` | Render a sample (dry run) |
+| `GET /api/v1/templates/{id}/rules`, `POST /api/v1/rules`, `DELETE /api/v1/rules/{id}` | Field rules |
+| `GET/POST/PUT/DELETE /api/v1/plans` | Plans (weighted mixes) |
+| `GET /api/v1/plans/{id}/runs` | Runs for a plan |
+| `POST /api/v1/plans/{id}/preview` | Lifecycle preview (New → Cancel/Amend references) |
+| `POST /api/v1/runs` | Launch a run (`plan_id`, `target_messages`, `worker_count`, `rate_per_worker`, `endpoints`, `seed`, `username`) |
+| `GET /api/v1/runs`, `GET /api/v1/runs/{id}` | Runs / run detail (incl. FIX+BIN stats) |
+| `GET /api/v1/runs/{id}/status`, `POST /api/v1/runs/{id}/stop` | Status / stop |
+| `POST /api/v1/runs/{id}/slices/claim` | Claim the next unprocessed slice (`204` when none) |
+| `POST /api/v1/runs/{id}/slices/{slice_id}/complete` | Mark a slice `DONE`/`FAILED` |
+| `GET /api/v1/runs/{id}/slices/status` | Processed / pending / done counts + percent |
+| `POST /api/v1/runs/{id}/stats` | Upsert per-protocol stats (`protocol: FIX\|BIN`) |
+| `GET /api/v1/runs/{id}/events` | Run events |
+| `GET /healthz` | Liveness/readiness |
+
+---
+
+## Testing
+
+```bash
+make test      # go test ./... -race  (DB tests skip without TEST_PG_DSN)
+make lint      # go vet ./...
+make build     # go build ./...
+make web-build # rebuild the embedded UI
+
+# Full suite including PostgreSQL-backed tests:
+TEST_PG_DSN='postgres://localhost:5432/loadtest_test?sslmode=disable' go test ./... -race
+```
+
+---
+
+## Status & limitations
+
+**Built:** control plane + UI (templates/rules/plans/runs, lifecycle preview, FIX/BIN stats),
+deterministic generation incl. cross-message `ref` rules, run planning and run-owned load,
+work-slice claim queue + status, claim-loop worker, client-go orchestrator (and a no-op
+local mode), and the Helm chart.
+
+**Designed / next:**
+- `mode: live` worker processing wired to the in-house FIX/LME **Session** client (currently
+  `simulate` drains slices quickly; live mode marks slices `FAILED`).
+- pcap **segment discovery → FIX/BIN correlation → Parquet + HDR histograms** (the analysis
+  pipeline). Stats shown in the demo are illustrative until this lands.
+- Per-slice capture endpoint filtering; retention/cleanup; `kind` integration test; scale
+  runbook.
+
+**Operational notes:** the shared PVC must be `ReadWriteMany` when multiple workers mount it;
+worker passwords belong in a Secret (not a ConfigMap); the worker ServiceAccount has no
+Kubernetes write access.
