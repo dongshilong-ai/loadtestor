@@ -101,7 +101,7 @@ export default function TemplatesSection({
       />
 
       <Stack spacing={3}>
-        <Paper elevation={2} sx={{ borderRadius: 3, overflow: "hidden" }}>
+        <Paper elevation={2} sx={{ borderRadius: 2, overflow: "hidden" }}>
           <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
               All templates
@@ -161,7 +161,7 @@ export default function TemplatesSection({
             }}
           />
         ) : (
-          <Paper variant="outlined" sx={{ p: 4, borderRadius: 3 }}>
+          <Paper variant="outlined" sx={{ p: 4, borderRadius: 2 }}>
             <Typography color="text.secondary">
               Create a template to get started.
             </Typography>

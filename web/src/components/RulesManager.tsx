@@ -241,7 +241,7 @@ export default function RulesManager({
         Each rule fills one template field using a value mechanism.
       </Typography>
 
-      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
+      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
         <TableContainer>
         <Table size="small">
           <TableHead>
@@ -285,7 +285,7 @@ export default function RulesManager({
         </TableContainer>
       </Paper>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, mt: 2 }}>
+      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mt: 2 }}>
         <Typography variant="subtitle2" fontWeight={700} gutterBottom>
           Add rule
         </Typography>

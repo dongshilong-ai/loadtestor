@@ -393,7 +393,7 @@ export default function PlansSection({
       />
 
       <Stack spacing={3}>
-        <Paper elevation={2} sx={{ borderRadius: 3, overflow: "hidden" }}>
+        <Paper elevation={2} sx={{ borderRadius: 2, overflow: "hidden" }}>
           <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
               All plans
@@ -444,7 +444,7 @@ export default function PlansSection({
         </Paper>
 
         {selected ? (
-          <Paper elevation={2} sx={{ p: 3, borderRadius: 3 }}>
+          <Paper elevation={2} sx={{ p: 3, borderRadius: 2 }}>
             <Stack
               direction="row"
               alignItems="center"
@@ -508,7 +508,7 @@ export default function PlansSection({
             <PlanRuns planId={selected.id} onOpenRun={onOpenRun} notify={notify} />
           </Paper>
         ) : (
-          <Paper variant="outlined" sx={{ p: 4, borderRadius: 3 }}>
+          <Paper variant="outlined" sx={{ p: 4, borderRadius: 2 }}>
             <Typography color="text.secondary">
               {templates.length === 0
                 ? "Create a template first, then build a plan."

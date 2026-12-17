@@ -12,7 +12,7 @@ const theme = createTheme({
     text: { primary: "#0f172a", secondary: "#5b6478" },
     divider: "rgba(15, 23, 42, 0.08)",
   },
-  shape: { borderRadius: 12 },
+  shape: { borderRadius: 4 },
   typography: {
     fontFamily: '"Inter", "Roboto", "Helvetica", "Arial", sans-serif',
     h4: { fontWeight: 700 },

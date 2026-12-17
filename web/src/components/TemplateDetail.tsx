@@ -102,7 +102,7 @@ export default function TemplateDetail({
   };
 
   return (
-    <Paper elevation={2} sx={{ p: 3, borderRadius: 3 }}>
+    <Paper elevation={2} sx={{ p: 3, borderRadius: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2 }}>
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography variant="h6" noWrap>
