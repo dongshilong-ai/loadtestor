@@ -82,59 +82,62 @@ func (d *Driver) Run(ctx context.Context) (int64, error) {
 
 		msg, err := d.Render(i)
 		if err != nil {
-			d.sink("error", err.Error())
-			return sent, err
+			wrapped := fmt.Errorf("worker: shard %d index %d render: %w", d.Shard.ID, i, err)
+			d.sink("error", wrapped.Error())
+			return sent, wrapped
 		}
 		if err := d.send(ctx, msg); err != nil {
-			d.sink("error", err.Error())
-			return sent, err
+			wrapped := fmt.Errorf("worker: shard %d index %d: %w", d.Shard.ID, i, err)
+			d.sink("error", wrapped.Error())
+			return sent, wrapped
 		}
 		sent++
 	}
 	return sent, nil
 }
 
-// send sends one message, reconnecting and retrying once on ErrDisconnected.
+// send sends one message, looping Send/reconnect within the retry budget. Each
+// disconnect spends one attempt on a backoff + Reconnect before the next Send;
+// after MaxRetries reconnects a still-disconnected send fails.
 func (d *Driver) send(ctx context.Context, msg string) error {
-	err := d.Session.Send(msg)
-	if !errors.Is(err, ErrDisconnected) {
-		return err
-	}
-	if rerr := d.reconnect(ctx); rerr != nil {
-		return rerr
-	}
-	err = d.Session.Send(msg)
-	if errors.Is(err, ErrDisconnected) {
-		return ErrDisconnected
-	}
-	return err
-}
-
-// reconnect attempts up to MaxRetries reconnections with exponential backoff
-// (base 50ms, doubling, capped at 2s). Reconnect errors other than
-// ErrDisconnected abort immediately.
-func (d *Driver) reconnect(ctx context.Context) error {
 	attempts := d.MaxRetries
 	if attempts <= 0 {
 		attempts = defaultMaxRetries
 	}
-	err := ErrDisconnected
-	for attempt := 0; attempt < attempts; attempt++ {
-		if cerr := ctx.Err(); cerr != nil {
-			return cerr
-		}
-		if serr := d.sleep(ctx, d.backoff(attempt)); serr != nil {
-			return serr
-		}
-		err = d.Session.Reconnect(ctx)
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = d.Session.Send(msg)
 		if err == nil {
 			return nil
 		}
 		if !errors.Is(err, ErrDisconnected) {
-			return err
+			return fmt.Errorf("worker: send: %w", err)
+		}
+		if attempt >= attempts {
+			return fmt.Errorf("worker: send failed after %d reconnect attempts: %w", attempts, err)
+		}
+		rerr := d.reconnectAttempt(ctx, attempt)
+		if rerr != nil && !errors.Is(rerr, ErrDisconnected) {
+			return rerr
 		}
 	}
-	return err
+}
+
+// reconnectAttempt performs a single reconnect attempt with exponential
+// backoff (base 50ms, doubling, capped at 2s). A disconnected error is left for
+// the caller to retry within the send loop; other errors abort.
+func (d *Driver) reconnectAttempt(ctx context.Context, attempt int) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("worker: reconnect attempt %d: %w", attempt+1, err)
+	}
+	backoff := d.backoff(attempt)
+	if err := d.sleep(ctx, backoff); err != nil {
+		return fmt.Errorf("worker: reconnect backoff %s: %w", backoff, err)
+	}
+	if err := d.Session.Reconnect(ctx); err != nil {
+		return fmt.Errorf("worker: reconnect attempt %d after %s: %w", attempt+1, backoff, err)
+	}
+	return nil
 }
 
 func (d *Driver) backoff(attempt int) time.Duration {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,6 +152,39 @@ func TestDriverReconnectsOnDisconnect(t *testing.T) {
 	}
 }
 
+func TestDriverLoopsSendReconnectUntilSuccess(t *testing.T) {
+	sess := &fakeSession{sendErrs: []error{ErrDisconnected, ErrDisconnected}}
+	var sleeps []time.Duration
+	d := newTestDriver(sess, model.Shard{StartIndex: 0, Count: 1}, func(int64) (string, error) {
+		return "x", nil
+	})
+	d.MaxRetries = 3
+	d.Sleep = func(_ context.Context, dur time.Duration) error {
+		sleeps = append(sleeps, dur)
+		return nil
+	}
+
+	sent, err := d.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if sent != 1 {
+		t.Fatalf("sent=%d, want 1", sent)
+	}
+	if sess.reconnects != 2 {
+		t.Fatalf("reconnects=%d, want 2", sess.reconnects)
+	}
+	if sess.sendCalls != 3 {
+		t.Fatalf("sendCalls=%d, want 3", sess.sendCalls)
+	}
+	if len(sleeps) != 2 {
+		t.Fatalf("sleeps=%v, want 2 backoffs", sleeps)
+	}
+	if sleeps[0] != 50*time.Millisecond || sleeps[1] != 100*time.Millisecond {
+		t.Fatalf("backoffs=%v, want [50ms 100ms]", sleeps)
+	}
+}
+
 func TestDriverReturnsErrorAfterRetries(t *testing.T) {
 	sess := &fakeSession{alwaysErr: ErrDisconnected, reconnectErr: ErrDisconnected}
 	var sleeps []time.Duration
@@ -176,6 +210,12 @@ func TestDriverReturnsErrorAfterRetries(t *testing.T) {
 	}
 	if sess.reconnects != 2 {
 		t.Fatalf("reconnects=%d, want MaxRetries=2", sess.reconnects)
+	}
+	if sess.sendCalls != 3 {
+		t.Fatalf("sendCalls=%d, want MaxRetries+1=3", sess.sendCalls)
+	}
+	if !strings.Contains(err.Error(), "attempt") {
+		t.Fatalf("err=%q, want attempt context", err)
 	}
 	if len(sleeps) != 2 {
 		t.Fatalf("sleeps=%v, want 2 backoffs", sleeps)
@@ -211,6 +251,9 @@ func TestDriverReturnsSendError(t *testing.T) {
 	}
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("err=%v, want %v", err, wantErr)
+	}
+	if !strings.Contains(err.Error(), "send") {
+		t.Fatalf("err=%q, want send phase context", err)
 	}
 	if len(events) == 0 || events[0][0] != "error" {
 		t.Fatalf("events=%v, want error event", events)

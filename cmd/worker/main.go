@@ -12,7 +12,7 @@ func main() {
 	raw := os.Getenv("WORKER_SPEC")
 	if raw == "" {
 		log.Printf("usage: WORKER_SPEC=<shard json> worker")
-		return
+		os.Exit(2)
 	}
 
 	var shard model.Shard
