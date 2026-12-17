@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -33,6 +34,29 @@ func TestIntRangeBounds(t *testing.T) {
 		if v < 10 || v > 20 {
 			t.Fatalf("out of bounds: %d", v)
 		}
+	}
+}
+
+func TestIntRangeExtremeBoundsReturnsNil(t *testing.T) {
+	cases := []struct {
+		name string
+		min  float64
+		max  float64
+	}{
+		{"huge span", -1e30, 1e30},
+		{"full int64", float64(math.MinInt64), float64(math.MaxInt64)},
+		{"positive inf", 0, math.Inf(1)},
+		{"negative inf", math.Inf(-1), 10},
+		{"nan", math.NaN(), 10},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := model.Rule{Field: "Qty", Type: "int_range", Params: map[string]any{"min": c.min, "max": c.max}}
+			got := ApplyRule(r, Context{Seed: 1}, nil)
+			if got != nil {
+				t.Fatalf("got %v, want nil", got)
+			}
+		})
 	}
 }
 

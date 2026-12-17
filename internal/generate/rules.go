@@ -72,27 +72,44 @@ func applySeq(r model.Rule, ctx Context) any {
 }
 
 func applyIntRange(r model.Rule, rng *rand.Rand) any {
-	min, ok := toFloat(r.Params["min"])
+	loF, ok := toFloat(r.Params["min"])
 	if !ok {
 		return nil
 	}
-	max, ok := toFloat(r.Params["max"])
+	hiF, ok := toFloat(r.Params["max"])
 	if !ok {
 		return nil
 	}
-	lo, hi := int64(math.Round(min)), int64(math.Round(max))
-	if hi < lo {
+	if !inInt64Range(loF) || !inInt64Range(hiF) {
 		return nil
 	}
-	return lo + rng.Int63n(hi-lo+1)
+
+	lo := int64(math.Round(loF))
+	hi := int64(math.Round(hiF))
+	if lo > hi {
+		return nil
+	}
+
+	span := hi - lo
+	if span < 0 || span >= math.MaxInt64 {
+		return nil
+	}
+	return lo + rng.Int63n(span+1)
+}
+
+func inInt64Range(f float64) bool {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return false
+	}
+	return f >= float64(math.MinInt64) && f < float64(math.MaxInt64)
 }
 
 func applyDecimalRange(r model.Rule, rng *rand.Rand) any {
-	min, ok := toFloat(r.Params["min"])
+	loF, ok := toFloat(r.Params["min"])
 	if !ok {
 		return nil
 	}
-	max, ok := toFloat(r.Params["max"])
+	hiF, ok := toFloat(r.Params["max"])
 	if !ok {
 		return nil
 	}
@@ -100,16 +117,19 @@ func applyDecimalRange(r model.Rule, rng *rand.Rand) any {
 	if d, ok := toFloat(r.Params["decimals"]); ok {
 		decimals = int(math.Round(d))
 	}
-	if max < min {
+	if decimals < 0 {
+		decimals = 0
+	}
+	if hiF < loF {
 		return nil
 	}
 	scale := math.Pow(10, float64(decimals))
-	v := math.Round((min+rng.Float64()*(max-min))*scale) / scale
-	if v < min {
-		v = min
+	v := math.Round((loF+rng.Float64()*(hiF-loF))*scale) / scale
+	if v < loF {
+		v = loF
 	}
-	if v > max {
-		v = max
+	if v > hiF {
+		v = hiF
 	}
 	return v
 }
@@ -141,19 +161,22 @@ func applyWeighted(r model.Rule, rng *rand.Rand) any {
 	}
 
 	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
 	total := 0.0
-	for k, raw := range values {
-		w, ok := toFloat(raw)
+	for _, k := range keys {
+		w, ok := toFloat(values[k])
 		if !ok {
 			return nil
 		}
-		keys = append(keys, k)
 		total += w
 	}
 	if total <= 0 {
 		return nil
 	}
-	sort.Strings(keys)
 
 	pick := rng.Float64() * total
 	cumulative := 0.0
