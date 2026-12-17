@@ -123,3 +123,19 @@ export interface CreateRunResult {
   run: Run;
   job?: string;
 }
+
+export interface PreviewMessage {
+  index: number;
+  template_id: string;
+  template_name: string;
+  clord_id: string;
+  orig_clord_id: string;
+  raw: string;
+}
+
+export interface PreviewResponse {
+  plan_id: string;
+  seed: number;
+  start_index: number;
+  messages: PreviewMessage[];
+}

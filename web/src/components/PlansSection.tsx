@@ -32,6 +32,7 @@ import { errorMessage, type NotifyFn, useNotifier } from "../notify";
 import { formatDateTime, formatDuration, formatNum } from "../format";
 import SectionHeader from "./SectionHeader";
 import StateChip from "./StateChip";
+import PlanPreview from "./PlanPreview";
 
 interface ItemRow {
   key: number;
@@ -503,6 +504,9 @@ export default function PlansSection({
                 />
               ))}
             </Stack>
+
+            <Divider sx={{ my: 2 }} />
+            <PlanPreview planId={selected.id} notify={notify} />
 
             <Divider sx={{ my: 2 }} />
             <PlanRuns planId={selected.id} onOpenRun={onOpenRun} notify={notify} />

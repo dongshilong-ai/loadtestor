@@ -9,6 +9,7 @@ import type {
   RunDetail,
   RunEvent,
   RunStatus,
+  PreviewResponse,
   Template,
   TemplateInput,
   ValidationResult,
@@ -73,6 +74,8 @@ export const api = {
     request<Plan>("PUT", `/api/v1/plans/${id}`, input),
   deletePlan: (id: string) => request<void>("DELETE", `/api/v1/plans/${id}`),
   listPlanRuns: (id: string) => request<Run[]>("GET", `/api/v1/plans/${id}/runs`),
+  previewPlan: (id: string, input: { count?: number; start_index?: number; seed?: number }) =>
+    request<PreviewResponse>("POST", `/api/v1/plans/${id}/preview`, input),
 
   listRuns: () => request<Run[]>("GET", "/api/v1/runs"),
   createRun: (input: CreateRunInput) =>
