@@ -68,6 +68,22 @@ func TestGetTemplateNotFound(t *testing.T) {
 	}
 }
 
+func TestGetRunNotFound(t *testing.T) {
+	db := newTestDB(t)
+	_, err := db.GetRun(context.Background(), randomUUID(t))
+	if err != ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestUpdateRunStateNotFound(t *testing.T) {
+	db := newTestDB(t)
+	err := db.UpdateRunState(context.Background(), randomUUID(t), "RUNNING")
+	if err != ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
 func TestRunRoundTrip(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -134,7 +150,7 @@ func TestShardsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestInsertAggIntervals(t *testing.T) {
+func TestUpsertAggIntervals(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	runID := randomUUID(t)
@@ -142,7 +158,7 @@ func TestInsertAggIntervals(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM agg_interval WHERE run_id=$1`, runID)
 	})
 	start := time.Now().UTC().Truncate(time.Microsecond)
-	want := []AggInterval{
+	initial := []AggInterval{
 		{
 			RunID: runID, IntervalStart: start, Instrument: "AAAA", ShardID: 0,
 			Sent: 10, Acked: 9, Traded: 8, Errors: 1,
@@ -156,7 +172,24 @@ func TestInsertAggIntervals(t *testing.T) {
 			TradeP50: 111, TradeP95: 311, TradeP99: 411,
 		},
 	}
-	if err := db.InsertAggIntervals(ctx, want); err != nil {
+	if err := db.UpsertAggIntervals(ctx, initial); err != nil {
+		t.Fatal(err)
+	}
+	want := []AggInterval{
+		{
+			RunID: runID, IntervalStart: start, Instrument: "AAAA", ShardID: 0,
+			Sent: 110, Acked: 109, Traded: 108, Errors: 11,
+			AckP50: 1100, AckP90: 1200, AckP95: 1300, AckP99: 1400, AckMax: 1500,
+			TradeP50: 1110, TradeP95: 1310, TradeP99: 1410,
+		},
+		{
+			RunID: runID, IntervalStart: start.Add(time.Second), Instrument: "BBBB", ShardID: 1,
+			Sent: 120, Acked: 119, Traded: 118, Errors: 12,
+			AckP50: 1101, AckP90: 1201, AckP95: 1301, AckP99: 1401, AckMax: 1501,
+			TradeP50: 1111, TradeP95: 1311, TradeP99: 1411,
+		},
+	}
+	if err := db.UpsertAggIntervals(ctx, want); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := db.Pool.Query(ctx, `
