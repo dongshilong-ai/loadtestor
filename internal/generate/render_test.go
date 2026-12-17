@@ -36,6 +36,28 @@ func TestRenderUnmatchedPlaceholderReturnsError(t *testing.T) {
 	}
 }
 
+func TestRenderNilRuleValueReturnsError(t *testing.T) {
+	tmpl := model.Template{Body: "35=D\x0155={Symbol}"}
+	cases := []struct {
+		name string
+		rule model.Rule
+	}{
+		{"lookup with nil catalog", model.Rule{Type: "lookup", Params: map[string]any{"instrument": "AAPL", "field": "ticker"}}},
+		{"unknown rule type", model.Rule{Type: "bogus", Params: map[string]any{}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Render(tmpl, map[string]model.Rule{"Symbol": c.rule}, Context{}, nil)
+			if err == nil {
+				t.Fatal("expected error for nil rule value")
+			}
+			if !strings.Contains(err.Error(), `placeholder "Symbol" produced no value`) {
+				t.Fatalf("got error %q", err)
+			}
+		})
+	}
+}
+
 func TestRenderBinary(t *testing.T) {
 	tmpl := model.Template{Body: "0102{OrderID}0A"}
 	rules := map[string]model.Rule{

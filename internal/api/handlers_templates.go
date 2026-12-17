@@ -46,6 +46,7 @@ func (h *handlers) storeError(w http.ResponseWriter, err error) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return false
@@ -53,9 +54,79 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+// pathID validates the {id} path parameter and writes a 400 response when it is
+// not a UUID. The second return value reports whether the handler may continue.
+func (h *handlers) pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !isValidUUID(id) {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return "", false
+	}
+	return id, true
+}
+
+// ensureID generates a UUID when the request omitted one, and rejects invalid
+// client-supplied IDs.
+func ensureID(w http.ResponseWriter, id *string) bool {
+	if *id == "" {
+		generated, err := newUUID()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return false
+		}
+		*id = generated
+		return true
+	}
+	if !isValidUUID(*id) {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return false
+	}
+	return true
+}
+
+func validateTemplate(t store.TemplateRecord) string {
+	if t.Name == "" {
+		return "name is required"
+	}
+	if t.Protocol != "fix" && t.Protocol != "lme" {
+		return "protocol must be fix or lme"
+	}
+	if t.Body == "" {
+		return "body is required"
+	}
+	return ""
+}
+
+func validateRule(r store.RuleRecord) string {
+	if !isValidUUID(r.TemplateID) {
+		return "template_id is required and must be a valid UUID"
+	}
+	if r.Field == "" {
+		return "field is required"
+	}
+	if r.Type == "" {
+		return "type is required"
+	}
+	return ""
+}
+
+func validateMix(m store.MixRecord) string {
+	if m.Name == "" {
+		return "name is required"
+	}
+	return ""
+}
+
 func (h *handlers) createTemplate(w http.ResponseWriter, r *http.Request) {
 	var t store.TemplateRecord
 	if !decodeJSON(w, r, &t) {
+		return
+	}
+	if !ensureID(w, &t.ID) {
+		return
+	}
+	if msg := validateTemplate(t); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if err := h.store.CreateTemplate(r.Context(), t); err != nil {
@@ -75,7 +146,11 @@ func (h *handlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) getTemplate(w http.ResponseWriter, r *http.Request) {
-	t, err := h.store.GetTemplate(r.Context(), r.PathValue("id"))
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	t, err := h.store.GetTemplate(r.Context(), id)
 	if err != nil {
 		h.storeError(w, err)
 		return
@@ -84,11 +159,19 @@ func (h *handlers) getTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) updateTemplate(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
 	var t store.TemplateRecord
 	if !decodeJSON(w, r, &t) {
 		return
 	}
-	t.ID = r.PathValue("id")
+	t.ID = id
+	if msg := validateTemplate(t); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if err := h.store.UpdateTemplate(r.Context(), t); err != nil {
 		h.storeError(w, err)
 		return
@@ -97,7 +180,11 @@ func (h *handlers) updateTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
-	if err := h.store.DeleteTemplate(r.Context(), r.PathValue("id")); err != nil {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.store.DeleteTemplate(r.Context(), id); err != nil {
 		h.storeError(w, err)
 		return
 	}
@@ -109,6 +196,13 @@ func (h *handlers) createRule(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &rule) {
 		return
 	}
+	if !ensureID(w, &rule.ID) {
+		return
+	}
+	if msg := validateRule(rule); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if err := h.store.CreateRule(r.Context(), rule); err != nil {
 		h.storeError(w, err)
 		return
@@ -117,7 +211,11 @@ func (h *handlers) createRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) listRules(w http.ResponseWriter, r *http.Request) {
-	rules, err := h.store.ListRules(r.Context(), r.PathValue("id"))
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	rules, err := h.store.ListRules(r.Context(), id)
 	if err != nil {
 		h.storeError(w, err)
 		return
@@ -126,11 +224,19 @@ func (h *handlers) listRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) updateRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
 	var rule store.RuleRecord
 	if !decodeJSON(w, r, &rule) {
 		return
 	}
-	rule.ID = r.PathValue("id")
+	rule.ID = id
+	if msg := validateRule(rule); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if err := h.store.UpdateRule(r.Context(), rule); err != nil {
 		h.storeError(w, err)
 		return
@@ -139,7 +245,11 @@ func (h *handlers) updateRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) deleteRule(w http.ResponseWriter, r *http.Request) {
-	if err := h.store.DeleteRule(r.Context(), r.PathValue("id")); err != nil {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.store.DeleteRule(r.Context(), id); err != nil {
 		h.storeError(w, err)
 		return
 	}
@@ -149,6 +259,13 @@ func (h *handlers) deleteRule(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) createMix(w http.ResponseWriter, r *http.Request) {
 	var mix store.MixRecord
 	if !decodeJSON(w, r, &mix) {
+		return
+	}
+	if !ensureID(w, &mix.ID) {
+		return
+	}
+	if msg := validateMix(mix); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if err := h.store.CreateMix(r.Context(), mix); err != nil {
@@ -168,7 +285,11 @@ func (h *handlers) listMixes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) getMix(w http.ResponseWriter, r *http.Request) {
-	mix, err := h.store.GetMix(r.Context(), r.PathValue("id"))
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	mix, err := h.store.GetMix(r.Context(), id)
 	if err != nil {
 		h.storeError(w, err)
 		return
@@ -177,11 +298,19 @@ func (h *handlers) getMix(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) updateMix(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
 	var mix store.MixRecord
 	if !decodeJSON(w, r, &mix) {
 		return
 	}
-	mix.ID = r.PathValue("id")
+	mix.ID = id
+	if msg := validateMix(mix); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	if err := h.store.UpdateMix(r.Context(), mix); err != nil {
 		h.storeError(w, err)
 		return
@@ -190,7 +319,11 @@ func (h *handlers) updateMix(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) deleteMix(w http.ResponseWriter, r *http.Request) {
-	if err := h.store.DeleteMix(r.Context(), r.PathValue("id")); err != nil {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.store.DeleteMix(r.Context(), id); err != nil {
 		h.storeError(w, err)
 		return
 	}
@@ -211,7 +344,10 @@ func (h *handlers) listInstruments(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) validateTemplate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	id := r.PathValue("id")
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
 
 	t, err := h.store.GetTemplate(ctx, id)
 	if err != nil {
@@ -219,6 +355,11 @@ func (h *handlers) validateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rules, err := h.store.ListRules(ctx, id)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	catalog, err := h.store.GetInstrumentCatalog(ctx)
 	if err != nil {
 		h.storeError(w, err)
 		return
@@ -236,7 +377,7 @@ func (h *handlers) validateTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sample, err := generate.Render(tmpl, byField, generate.Context{Seed: 0, Index: 0}, nil)
+	sample, err := generate.Render(tmpl, byField, generate.Context{Seed: 0, Index: 0}, catalog)
 	if err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, validationResponse{Error: err.Error()})
 		return

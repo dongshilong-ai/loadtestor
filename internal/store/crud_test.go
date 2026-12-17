@@ -224,6 +224,34 @@ func TestMixUpdateDeleteNotFound(t *testing.T) {
 	}
 }
 
+func TestGetInstrumentCatalog(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	symbol := "TEST" + randomUUID(t)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM instruments WHERE symbol=$1`, symbol)
+	})
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO instruments(symbol,catalog) VALUES($1,'{"ticker":"AAPL","lot":100}'::jsonb)`,
+		symbol); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := db.GetInstrumentCatalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := catalog[symbol]
+	if !ok {
+		t.Fatalf("symbol %q missing from catalog", symbol)
+	}
+	if got["ticker"] != "AAPL" {
+		t.Fatalf("ticker = %v", got["ticker"])
+	}
+	if got["lot"] != float64(100) {
+		t.Fatalf("lot = %v", got["lot"])
+	}
+}
+
 func TestListInstruments(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()

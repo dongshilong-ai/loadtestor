@@ -27,6 +27,7 @@ type Store interface {
 	DeleteMix(ctx context.Context, id string) error
 
 	ListInstruments(ctx context.Context) ([]string, error)
+	GetInstrumentCatalog(ctx context.Context) (map[string]map[string]any, error)
 }
 
 var _ Store = (*store.DB)(nil)

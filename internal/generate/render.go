@@ -30,7 +30,11 @@ func Render(t model.Template, rules map[string]model.Rule, ctx Context, catalog 
 		if rule.Field == "" {
 			rule.Field = tok.Placeholder
 		}
-		b.WriteString(fmt.Sprint(ApplyRule(rule, ctx, catalog)))
+		value := ApplyRule(rule, ctx, catalog)
+		if value == nil {
+			return "", fmt.Errorf("placeholder %q produced no value", tok.Placeholder)
+		}
+		b.WriteString(fmt.Sprint(value))
 	}
 	return b.String(), nil
 }

@@ -6,9 +6,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"example.com/loadtest/internal/store"
+)
+
+const (
+	tmplID    = "11111111-1111-4111-8111-111111111111"
+	tmplID2   = "11111111-2222-4222-8222-222222222222"
+	ruleID    = "22222222-2222-4222-8222-222222222222"
+	ruleID2   = "22222222-3333-4333-8333-333333333333"
+	mixID     = "33333333-3333-4333-8333-333333333333"
+	missingID = "44444444-4444-4444-8444-444444444444"
 )
 
 type fakeStore struct {
@@ -16,6 +26,7 @@ type fakeStore struct {
 	rules       map[string]store.RuleRecord
 	mixes       map[string]store.MixRecord
 	instruments []string
+	catalogs    map[string]map[string]any
 }
 
 func newFakeStore() *fakeStore {
@@ -138,6 +149,13 @@ func (f *fakeStore) ListInstruments(context.Context) ([]string, error) {
 	return f.instruments, nil
 }
 
+func (f *fakeStore) GetInstrumentCatalog(context.Context) (map[string]map[string]any, error) {
+	if f.catalogs == nil {
+		return map[string]map[string]any{}, nil
+	}
+	return f.catalogs, nil
+}
+
 func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	var req *http.Request
@@ -161,12 +179,31 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
+func isUUIDv4Shape(s string) bool {
+	parts := strings.Split(s, "-")
+	if len(parts) != 5 {
+		return false
+	}
+	lens := []int{8, 4, 4, 4, 12}
+	for i, p := range parts {
+		if len(p) != lens[i] {
+			return false
+		}
+		for _, c := range p {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
+		}
+	}
+	return parts[2][0] == '4'
+}
+
 func TestTemplateCRUD(t *testing.T) {
 	fs := newFakeStore()
 	h := NewRouter(fs)
 
 	rec := do(t, h, http.MethodPost, "/api/v1/templates",
-		`{"id":"t1","name":"first","protocol":"fix","body":"35=D"}`)
+		`{"id":"`+tmplID+`","name":"first","protocol":"fix","body":"35=D"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -174,7 +211,7 @@ func TestTemplateCRUD(t *testing.T) {
 		t.Fatalf("content-type = %q", ct)
 	}
 
-	rec = do(t, h, http.MethodGet, "/api/v1/templates/t1", "")
+	rec = do(t, h, http.MethodGet, "/api/v1/templates/"+tmplID, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -188,27 +225,89 @@ func TestTemplateCRUD(t *testing.T) {
 		t.Fatalf("list status = %d, body %s", rec.Code, rec.Body)
 	}
 	list := decode[[]store.TemplateRecord](t, rec)
-	if len(list) != 1 || list[0].ID != "t1" {
+	if len(list) != 1 || list[0].ID != tmplID {
 		t.Fatalf("list = %+v", list)
 	}
 
-	rec = do(t, h, http.MethodPut, "/api/v1/templates/t1",
+	rec = do(t, h, http.MethodPut, "/api/v1/templates/"+tmplID,
 		`{"name":"renamed","protocol":"fix","body":"35=D"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update status = %d, body %s", rec.Code, rec.Body)
 	}
-	rec = do(t, h, http.MethodGet, "/api/v1/templates/t1", "")
+	rec = do(t, h, http.MethodGet, "/api/v1/templates/"+tmplID, "")
 	if gotT := decode[store.TemplateRecord](t, rec); gotT.Name != "renamed" {
 		t.Fatalf("name after update = %q", gotT.Name)
 	}
 
-	rec = do(t, h, http.MethodDelete, "/api/v1/templates/t1", "")
+	rec = do(t, h, http.MethodDelete, "/api/v1/templates/"+tmplID, "")
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete status = %d, body %s", rec.Code, rec.Body)
 	}
-	rec = do(t, h, http.MethodGet, "/api/v1/templates/t1", "")
+	rec = do(t, h, http.MethodGet, "/api/v1/templates/"+tmplID, "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("get after delete status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestTemplateCreateGeneratesID(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouter(fs)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/templates",
+		`{"name":"gen","protocol":"fix","body":"35=D"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[store.TemplateRecord](t, rec)
+	if !isUUIDv4Shape(got.ID) {
+		t.Fatalf("generated id %q is not a UUIDv4", got.ID)
+	}
+	if _, ok := fs.templates[got.ID]; !ok {
+		t.Fatalf("generated id %q not persisted", got.ID)
+	}
+}
+
+func TestTemplateCreateInvalidID(t *testing.T) {
+	h := NewRouter(newFakeStore())
+	rec := do(t, h, http.MethodPost, "/api/v1/templates",
+		`{"id":"not-a-uuid","name":"n","protocol":"fix","body":"35=D"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestTemplateMissingRequiredFields(t *testing.T) {
+	h := NewRouter(newFakeStore())
+	for _, body := range []string{
+		`{"name":"n","protocol":"fix"}`,
+		`{"protocol":"fix","body":"35=D"}`,
+		`{"name":"n","body":"35=D"}`,
+		`{"name":"n","protocol":"xml","body":"35=D"}`,
+	} {
+		rec := do(t, h, http.MethodPost, "/api/v1/templates", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s status = %d, body %s", body, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestInvalidUUIDPath(t *testing.T) {
+	h := NewRouter(newFakeStore())
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/templates/not-a-uuid", ""},
+		{http.MethodPut, "/api/v1/templates/not-a-uuid", `{"name":"x","protocol":"fix","body":"35=D"}`},
+		{http.MethodDelete, "/api/v1/templates/not-a-uuid", ""},
+		{http.MethodGet, "/api/v1/templates/not-a-uuid/rules", ""},
+		{http.MethodPost, "/api/v1/templates/not-a-uuid/validate", ""},
+	} {
+		rec := do(t, h, tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s status = %d, body %s", tc.method, tc.path, rec.Code, rec.Body)
+		}
 	}
 }
 
@@ -227,9 +326,9 @@ func TestTemplateNotFound(t *testing.T) {
 		path   string
 		body   string
 	}{
-		{http.MethodGet, "/api/v1/templates/missing", ""},
-		{http.MethodPut, "/api/v1/templates/missing", `{"name":"x","protocol":"fix","body":"35=D"}`},
-		{http.MethodDelete, "/api/v1/templates/missing", ""},
+		{http.MethodGet, "/api/v1/templates/" + missingID, ""},
+		{http.MethodPut, "/api/v1/templates/" + missingID, `{"name":"x","protocol":"fix","body":"35=D"}`},
+		{http.MethodDelete, "/api/v1/templates/" + missingID, ""},
 	} {
 		rec := do(t, h, tc.method, tc.path, tc.body)
 		if rec.Code != http.StatusNotFound {
@@ -243,12 +342,12 @@ func TestRuleCreateList(t *testing.T) {
 	h := NewRouter(fs)
 
 	rec := do(t, h, http.MethodPost, "/api/v1/rules",
-		`{"id":"r1","template_id":"t1","field":"ClOrdID","type":"seq","params":{"prefix":"X"}}`)
+		`{"id":"`+ruleID+`","template_id":"`+tmplID+`","field":"ClOrdID","type":"seq","params":{"prefix":"X"}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d, body %s", rec.Code, rec.Body)
 	}
 
-	rec = do(t, h, http.MethodGet, "/api/v1/templates/t1/rules", "")
+	rec = do(t, h, http.MethodGet, "/api/v1/templates/"+tmplID+"/rules", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -257,14 +356,29 @@ func TestRuleCreateList(t *testing.T) {
 		t.Fatalf("rules = %+v", rules)
 	}
 
-	rec = do(t, h, http.MethodPut, "/api/v1/rules/r1",
-		`{"template_id":"t1","field":"OrderID","type":"choice","params":{"values":["A"]}}`)
+	rec = do(t, h, http.MethodPut, "/api/v1/rules/"+ruleID,
+		`{"template_id":"`+tmplID+`","field":"OrderID","type":"choice","params":{"values":["A"]}}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update status = %d, body %s", rec.Code, rec.Body)
 	}
-	rec = do(t, h, http.MethodDelete, "/api/v1/rules/r1", "")
+	rec = do(t, h, http.MethodDelete, "/api/v1/rules/"+ruleID, "")
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRuleCreateInvalid(t *testing.T) {
+	h := NewRouter(newFakeStore())
+	for _, body := range []string{
+		`{"field":"F","type":"seq"}`,
+		`{"template_id":"not-a-uuid","field":"F","type":"seq"}`,
+		`{"template_id":"` + tmplID + `","type":"seq"}`,
+		`{"template_id":"` + tmplID + `","field":"F"}`,
+	} {
+		rec := do(t, h, http.MethodPost, "/api/v1/rules", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s status = %d, body %s", body, rec.Code, rec.Body)
+		}
 	}
 }
 
@@ -272,12 +386,12 @@ func TestMixCreateGet(t *testing.T) {
 	h := NewRouter(newFakeStore())
 
 	rec := do(t, h, http.MethodPost, "/api/v1/mixes",
-		`{"id":"m1","name":"mix","items":[{"template_id":"t1","weight":2},{"template_id":"t2","weight":1}]}`)
+		`{"id":"`+mixID+`","name":"mix","items":[{"template_id":"`+tmplID+`","weight":2},{"template_id":"`+tmplID2+`","weight":1}]}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d, body %s", rec.Code, rec.Body)
 	}
 
-	rec = do(t, h, http.MethodGet, "/api/v1/mixes/m1", "")
+	rec = do(t, h, http.MethodGet, "/api/v1/mixes/"+mixID, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -295,9 +409,17 @@ func TestMixCreateGet(t *testing.T) {
 	}
 }
 
+func TestMixCreateMissingName(t *testing.T) {
+	h := NewRouter(newFakeStore())
+	rec := do(t, h, http.MethodPost, "/api/v1/mixes", `{"items":[]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
 func validTemplate() store.TemplateRecord {
 	return store.TemplateRecord{
-		ID:       "t1",
+		ID:       tmplID,
 		Name:     "valid",
 		Protocol: "fix",
 		Body:     "35=D\x0111=ORD{ClOrdID}\x0155={Symbol}\x01",
@@ -306,18 +428,18 @@ func validTemplate() store.TemplateRecord {
 
 func TestValidateSuccess(t *testing.T) {
 	fs := newFakeStore()
-	fs.templates["t1"] = validTemplate()
-	fs.rules["r1"] = store.RuleRecord{
-		ID: "r1", TemplateID: "t1", Field: "ClOrdID", Type: "seq",
+	fs.templates[tmplID] = validTemplate()
+	fs.rules[ruleID] = store.RuleRecord{
+		ID: ruleID, TemplateID: tmplID, Field: "ClOrdID", Type: "seq",
 		Params: map[string]any{"prefix": "X", "start": float64(1), "step": float64(1)},
 	}
-	fs.rules["r2"] = store.RuleRecord{
-		ID: "r2", TemplateID: "t1", Field: "Symbol", Type: "choice",
+	fs.rules[ruleID2] = store.RuleRecord{
+		ID: ruleID2, TemplateID: tmplID, Field: "Symbol", Type: "choice",
 		Params: map[string]any{"values": []any{"AAPL", "MSFT"}},
 	}
 	h := NewRouter(fs)
 
-	rec := do(t, h, http.MethodPost, "/api/v1/templates/t1/validate", "")
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+tmplID+"/validate", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -333,14 +455,60 @@ func TestValidateSuccess(t *testing.T) {
 	}
 }
 
+func TestValidateLookupHit(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{
+		ID: tmplID, Name: "lookup", Protocol: "fix", Body: "35=D\x0155={Symbol}\x01",
+	}
+	fs.rules[ruleID] = store.RuleRecord{
+		ID: ruleID, TemplateID: tmplID, Field: "Symbol", Type: "lookup",
+		Params: map[string]any{"instrument": "AAPL", "field": "ticker"},
+	}
+	fs.catalogs = map[string]map[string]any{"AAPL": {"ticker": "AAPL"}}
+	h := NewRouter(fs)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+tmplID+"/validate", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	body := decode[struct {
+		Valid  bool   `json:"valid"`
+		Sample string `json:"sample"`
+	}](t, rec)
+	if !body.Valid {
+		t.Fatal("valid = false")
+	}
+	if !strings.Contains(body.Sample, "AAPL") {
+		t.Fatalf("sample %q missing catalog value", body.Sample)
+	}
+}
+
+func TestValidateLookupMiss(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{
+		ID: tmplID, Name: "lookup", Protocol: "fix", Body: "35=D\x0155={Symbol}\x01",
+	}
+	fs.rules[ruleID] = store.RuleRecord{
+		ID: ruleID, TemplateID: tmplID, Field: "Symbol", Type: "lookup",
+		Params: map[string]any{"instrument": "MSFT", "field": "ticker"},
+	}
+	fs.catalogs = map[string]map[string]any{"AAPL": {"ticker": "AAPL"}}
+	h := NewRouter(fs)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+tmplID+"/validate", "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
 func TestValidateUnmatchedPlaceholder(t *testing.T) {
 	fs := newFakeStore()
-	fs.templates["t1"] = store.TemplateRecord{
-		ID: "t1", Name: "bad", Protocol: "fix", Body: "35=D\x0111={Missing}\x01",
+	fs.templates[tmplID] = store.TemplateRecord{
+		ID: tmplID, Name: "bad", Protocol: "fix", Body: "35=D\x0111={Missing}\x01",
 	}
 	h := NewRouter(fs)
 
-	rec := do(t, h, http.MethodPost, "/api/v1/templates/t1/validate", "")
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+tmplID+"/validate", "")
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -355,12 +523,12 @@ func TestValidateUnmatchedPlaceholder(t *testing.T) {
 
 func TestValidateBadProtocol(t *testing.T) {
 	fs := newFakeStore()
-	fs.templates["t1"] = store.TemplateRecord{
-		ID: "t1", Name: "bad", Protocol: "xml", Body: "35=D",
+	fs.templates[tmplID] = store.TemplateRecord{
+		ID: tmplID, Name: "bad", Protocol: "xml", Body: "35=D",
 	}
 	h := NewRouter(fs)
 
-	rec := do(t, h, http.MethodPost, "/api/v1/templates/t1/validate", "")
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+tmplID+"/validate", "")
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -368,7 +536,7 @@ func TestValidateBadProtocol(t *testing.T) {
 
 func TestValidateNotFound(t *testing.T) {
 	h := NewRouter(newFakeStore())
-	rec := do(t, h, http.MethodPost, "/api/v1/templates/missing/validate", "")
+	rec := do(t, h, http.MethodPost, "/api/v1/templates/"+missingID+"/validate", "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
