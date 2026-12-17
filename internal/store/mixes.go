@@ -12,9 +12,10 @@ import (
 )
 
 type MixRecord struct {
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Items []model.MixItem `json:"items"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Items         []model.MixItem `json:"items"`
+	RatePerWorker float64         `json:"rate_per_worker"`
 }
 
 func marshalItems(items []model.MixItem) ([]byte, error) {
@@ -33,9 +34,12 @@ func (db *DB) CreateMix(ctx context.Context, m MixRecord) error {
 	if err != nil {
 		return err
 	}
+	if m.RatePerWorker < 0 {
+		m.RatePerWorker = 0
+	}
 	_, err = db.Pool.Exec(ctx,
-		`INSERT INTO mixes(id,name,items) VALUES($1,$2,$3::jsonb)`,
-		m.ID, m.Name, string(items))
+		`INSERT INTO mixes(id,name,items,rate_per_worker) VALUES($1,$2,$3::jsonb,$4)`,
+		m.ID, m.Name, string(items), m.RatePerWorker)
 	if err != nil {
 		return fmt.Errorf("insert mix %s: %w", m.ID, err)
 	}
@@ -46,8 +50,8 @@ func (db *DB) GetMix(ctx context.Context, id string) (MixRecord, error) {
 	var m MixRecord
 	var items []byte
 	err := db.Pool.QueryRow(ctx,
-		`SELECT id::text,name,items FROM mixes WHERE id=$1`, id).
-		Scan(&m.ID, &m.Name, &items)
+		`SELECT id::text,name,items,rate_per_worker FROM mixes WHERE id=$1`, id).
+		Scan(&m.ID, &m.Name, &items, &m.RatePerWorker)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MixRecord{}, ErrNotFound
 	}
@@ -61,7 +65,7 @@ func (db *DB) GetMix(ctx context.Context, id string) (MixRecord, error) {
 }
 
 func (db *DB) ListMixes(ctx context.Context) ([]MixRecord, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT id::text,name,items FROM mixes ORDER BY id`)
+	rows, err := db.Pool.Query(ctx, `SELECT id::text,name,items,rate_per_worker FROM mixes ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list mixes: %w", err)
 	}
@@ -71,7 +75,7 @@ func (db *DB) ListMixes(ctx context.Context) ([]MixRecord, error) {
 	for rows.Next() {
 		var m MixRecord
 		var items []byte
-		if err := rows.Scan(&m.ID, &m.Name, &items); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &items, &m.RatePerWorker); err != nil {
 			return nil, fmt.Errorf("scan mix: %w", err)
 		}
 		if err := json.Unmarshal(items, &m.Items); err != nil {
@@ -90,9 +94,12 @@ func (db *DB) UpdateMix(ctx context.Context, m MixRecord) error {
 	if err != nil {
 		return err
 	}
+	if m.RatePerWorker < 0 {
+		m.RatePerWorker = 0
+	}
 	tag, err := db.Pool.Exec(ctx,
-		`UPDATE mixes SET name=$2,items=$3::jsonb WHERE id=$1`,
-		m.ID, m.Name, string(items))
+		`UPDATE mixes SET name=$2,items=$3::jsonb,rate_per_worker=$4 WHERE id=$1`,
+		m.ID, m.Name, string(items), m.RatePerWorker)
 	if err != nil {
 		return fmt.Errorf("update mix %s: %w", m.ID, err)
 	}

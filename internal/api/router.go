@@ -36,6 +36,13 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 	mux.HandleFunc("PUT /api/v1/mixes/{id}", h.updateMix)
 	mux.HandleFunc("DELETE /api/v1/mixes/{id}", h.deleteMix)
 
+	mux.HandleFunc("POST /api/v1/plans", h.createPlan)
+	mux.HandleFunc("GET /api/v1/plans", h.listPlans)
+	mux.HandleFunc("GET /api/v1/plans/{id}", h.getPlan)
+	mux.HandleFunc("PUT /api/v1/plans/{id}", h.updatePlan)
+	mux.HandleFunc("DELETE /api/v1/plans/{id}", h.deletePlan)
+	mux.HandleFunc("GET /api/v1/plans/{id}/runs", h.listPlanRuns)
+
 	mux.HandleFunc("GET /api/v1/instruments", h.listInstruments)
 
 	mux.HandleFunc("POST /api/v1/runs/plan", h.planRun)
@@ -44,6 +51,7 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}", h.getRun)
 	mux.HandleFunc("GET /api/v1/runs/{id}/status", h.getRunStatus)
 	mux.HandleFunc("POST /api/v1/runs/{id}/stop", h.stopRun)
+	mux.HandleFunc("POST /api/v1/runs/{id}/stats", h.createRunStats)
 	mux.HandleFunc("POST /api/v1/runs/{id}/events", h.createEvent)
 	mux.HandleFunc("GET /api/v1/runs/{id}/events", h.listEvents)
 

@@ -36,6 +36,9 @@ type Store interface {
 	InsertShards(ctx context.Context, shards []store.ShardRecord) error
 	ListShards(ctx context.Context, runID string) ([]store.ShardRecord, error)
 
+	UpsertRunStats(ctx context.Context, s store.RunStats) error
+	GetRunStats(ctx context.Context, runID string) (store.RunStats, error)
+
 	AddEvent(ctx context.Context, e store.EventRecord) error
 	ListEvents(ctx context.Context, runID string, limit int) ([]store.EventRecord, error)
 }

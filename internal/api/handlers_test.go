@@ -29,6 +29,7 @@ type fakeStore struct {
 	catalogs    map[string]map[string]any
 	runs        map[string]store.RunRecord
 	shards      map[string][]store.ShardRecord
+	stats       map[string]store.RunStats
 	events      map[string][]store.EventRecord
 	eventSeq    int64
 }
@@ -40,6 +41,7 @@ func newFakeStore() *fakeStore {
 		mixes:     map[string]store.MixRecord{},
 		runs:      map[string]store.RunRecord{},
 		shards:    map[string][]store.ShardRecord{},
+		stats:     map[string]store.RunStats{},
 		events:    map[string][]store.EventRecord{},
 	}
 }

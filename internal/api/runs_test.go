@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"example.com/loadtest/internal/model"
 	"example.com/loadtest/internal/store"
@@ -28,9 +29,32 @@ func (f *fakeStore) UpdateRunState(_ context.Context, id, state string) error {
 	if !ok {
 		return store.ErrNotFound
 	}
+	now := time.Now().UTC()
 	r.State = state
+	if state == string(model.StateRunning) && r.StartedAt == nil {
+		r.StartedAt = &now
+	}
+	switch model.RunState(state) {
+	case model.StateCompleted, model.StateFailed, model.StateStopped:
+		if r.FinishedAt == nil {
+			r.FinishedAt = &now
+		}
+	}
 	f.runs[id] = r
 	return nil
+}
+
+func (f *fakeStore) UpsertRunStats(_ context.Context, s store.RunStats) error {
+	f.stats[s.RunID] = s
+	return nil
+}
+
+func (f *fakeStore) GetRunStats(_ context.Context, runID string) (store.RunStats, error) {
+	s, ok := f.stats[runID]
+	if !ok {
+		return store.RunStats{}, store.ErrNotFound
+	}
+	return s, nil
 }
 
 func (f *fakeStore) InsertShards(_ context.Context, shards []store.ShardRecord) error {

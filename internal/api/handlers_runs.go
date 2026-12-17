@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 
 	"example.com/loadtest/internal/generate"
@@ -39,13 +40,21 @@ type planRunResponse struct {
 }
 
 type createRunRequest struct {
-	Name        string   `json:"name"`
-	MixID       string   `json:"mix_id"`
-	TargetRate  float64  `json:"target_rate"`
-	DurationSec int      `json:"duration_sec"`
-	WorkerCount int      `json:"worker_count"`
-	Endpoints   []string `json:"endpoints"`
-	Seed        int64    `json:"seed"`
+	Name           string   `json:"name"`
+	PlanID         string   `json:"plan_id"`
+	MixID          string   `json:"mix_id"`
+	TargetMessages int64    `json:"target_messages"`
+	TargetRate     float64  `json:"target_rate"`
+	DurationSec    int      `json:"duration_sec"`
+	WorkerCount    int      `json:"worker_count"`
+	Endpoints      []string `json:"endpoints"`
+	Seed           int64    `json:"seed"`
+}
+
+// runView augments a stored run with the plan name for API responses.
+type runView struct {
+	store.RunRecord
+	PlanName string `json:"plan_name"`
 }
 
 type statusShard struct {
@@ -57,10 +66,12 @@ type statusShard struct {
 }
 
 type runStatusResponse struct {
-	ID            string        `json:"id"`
-	State         string        `json:"state"`
-	TotalMessages int64         `json:"total_messages"`
-	Shards        []statusShard `json:"shards"`
+	ID             string        `json:"id"`
+	State          string        `json:"state"`
+	PlanName       string        `json:"plan_name"`
+	TargetMessages int64         `json:"target_messages"`
+	TotalMessages  int64         `json:"total_messages"`
+	Shards         []statusShard `json:"shards"`
 }
 
 func validateCreateRun(req createRunRequest) string {
@@ -219,19 +230,112 @@ func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, tota
 	return avg, payloadBytes, pcapBytes, nil
 }
 
+func (h *handlers) planNames(ctx context.Context) (map[string]string, error) {
+	mixes, err := h.store.ListMixes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(mixes))
+	for _, m := range mixes {
+		names[m.ID] = m.Name
+	}
+	return names, nil
+}
+
+func (h *handlers) planNameFor(ctx context.Context, mixID string) (string, error) {
+	if mixID == "" {
+		return "", nil
+	}
+	mix, err := h.store.GetMix(ctx, mixID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return mix.Name, nil
+}
+
+func (h *handlers) runViews(ctx context.Context, runs []store.RunRecord) ([]runView, error) {
+	names, err := h.planNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]runView, len(runs))
+	for i, r := range runs {
+		views[i] = runView{RunRecord: r, PlanName: names[r.MixID]}
+	}
+	return views, nil
+}
+
 func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 	var req createRunRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if msg := validateCreateRun(req); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
+	if req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	total := int64(req.TargetRate * float64(req.DurationSec))
-	if total <= 0 {
-		writeError(w, http.StatusUnprocessableEntity, "run has zero total messages")
-		return
+
+	planID := req.PlanID
+	if planID == "" {
+		planID = req.MixID
+	}
+	req.MixID = planID
+
+	ctx := r.Context()
+	var rate float64
+	var duration int
+	var total int64
+	if req.TargetMessages > 0 {
+		if planID == "" {
+			writeError(w, http.StatusBadRequest, "plan_id is required for target_messages runs")
+			return
+		}
+		if !isValidUUID(planID) {
+			writeError(w, http.StatusBadRequest, "plan_id must be a valid UUID")
+			return
+		}
+		if req.WorkerCount <= 0 {
+			writeError(w, http.StatusBadRequest, "worker_count must be positive")
+			return
+		}
+		if len(req.Endpoints) == 0 {
+			writeError(w, http.StatusBadRequest, "endpoints are required")
+			return
+		}
+		plan, err := h.store.GetMix(ctx, planID)
+		if err != nil {
+			h.storeError(w, err)
+			return
+		}
+		ratePerWorker := plan.RatePerWorker
+		if ratePerWorker <= 0 {
+			ratePerWorker = defaultRatePerWorker
+		}
+		rate = float64(req.WorkerCount) * ratePerWorker
+		if rate <= 0 {
+			writeError(w, http.StatusUnprocessableEntity, "run has zero target rate")
+			return
+		}
+		duration = int(math.Ceil(float64(req.TargetMessages) / rate))
+		if duration <= 0 {
+			duration = 1
+		}
+		total = req.TargetMessages
+	} else {
+		if msg := validateCreateRun(req); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		rate = req.TargetRate
+		duration = req.DurationSec
+		total = int64(rate * float64(duration))
+		if total <= 0 {
+			writeError(w, http.StatusUnprocessableEntity, "run has zero total messages")
+			return
+		}
 	}
 
 	id, err := newUUID()
@@ -240,17 +344,17 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := store.RunRecord{
-		ID:          id,
-		Name:        req.Name,
-		MixID:       req.MixID,
-		TargetRate:  req.TargetRate,
-		DurationSec: req.DurationSec,
-		WorkerCount: req.WorkerCount,
-		Endpoints:   req.Endpoints,
-		Seed:        req.Seed,
-		State:       string(model.StatePending),
+		ID:             id,
+		Name:           req.Name,
+		MixID:          planID,
+		TargetRate:     rate,
+		TargetMessages: total,
+		DurationSec:    duration,
+		WorkerCount:    req.WorkerCount,
+		Endpoints:      req.Endpoints,
+		Seed:           req.Seed,
+		State:          string(model.StatePending),
 	}
-	ctx := r.Context()
 	if err := h.store.CreateRun(ctx, rec); err != nil {
 		h.storeError(w, err)
 		return
@@ -285,7 +389,9 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 			h.storeError(w, err)
 			return
 		}
-		rec.State = string(model.StateRunning)
+		if fresh, err := h.store.GetRun(ctx, rec.ID); err == nil {
+			rec = fresh
+		}
 		resp["run"] = rec
 		resp["job"] = job
 	}
@@ -301,7 +407,12 @@ func (h *handlers) listRuns(w http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []store.RunRecord{}
 	}
-	writeJSON(w, http.StatusOK, runs)
+	views, err := h.runViews(r.Context(), runs)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, views)
 }
 
 func (h *handlers) getRun(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +434,22 @@ func (h *handlers) getRun(w http.ResponseWriter, r *http.Request) {
 	if shards == nil {
 		shards = []store.ShardRecord{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"run": rec, "shards": shards})
+	planName, err := h.planNameFor(ctx, rec.MixID)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	var stats *store.RunStats
+	if s, err := h.store.GetRunStats(ctx, id); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			h.storeError(w, err)
+			return
+		}
+	} else {
+		stats = &s
+	}
+	view := runView{RunRecord: rec, PlanName: planName}
+	writeJSON(w, http.StatusOK, map[string]any{"run": view, "shards": shards, "stats": stats})
 }
 
 func (h *handlers) getRunStatus(w http.ResponseWriter, r *http.Request) {
@@ -342,11 +468,18 @@ func (h *handlers) getRunStatus(w http.ResponseWriter, r *http.Request) {
 		h.storeError(w, err)
 		return
 	}
+	planName, err := h.planNameFor(ctx, rec.MixID)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
 	resp := runStatusResponse{
-		ID:            rec.ID,
-		State:         rec.State,
-		TotalMessages: 0,
-		Shards:        make([]statusShard, len(shards)),
+		ID:             rec.ID,
+		State:          rec.State,
+		PlanName:       planName,
+		TargetMessages: rec.TargetMessages,
+		TotalMessages:  0,
+		Shards:         make([]statusShard, len(shards)),
 	}
 	for i, s := range shards {
 		resp.TotalMessages += s.Count
@@ -359,6 +492,28 @@ func (h *handlers) getRunStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *handlers) createRunStats(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if _, err := h.store.GetRun(ctx, id); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	var stats store.RunStats
+	if !decodeJSON(w, r, &stats) {
+		return
+	}
+	stats.RunID = id
+	if err := h.store.UpsertRunStats(ctx, stats); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stats": stats})
 }
 
 // stoppableRunState reports whether a run may transition to STOPPED. Terminal
