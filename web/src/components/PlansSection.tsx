@@ -392,14 +392,7 @@ export default function PlansSection({
         }
       />
 
-      <Box
-        sx={{
-          display: "grid",
-          gap: 3,
-          gridTemplateColumns: { xs: "1fr", lg: "380px minmax(0, 1fr)" },
-          alignItems: "start",
-        }}
-      >
+      <Stack spacing={3}>
         <Paper elevation={2} sx={{ borderRadius: 3, overflow: "hidden" }}>
           <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
@@ -407,8 +400,8 @@ export default function PlansSection({
             </Typography>
             {loading && <CircularProgress size={18} />}
           </Box>
-          <TableContainer>
-          <Table size="small">
+          <TableContainer sx={{ maxHeight: 320 }}>
+          <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
                 <TableCell>Name</TableCell>
@@ -523,7 +516,7 @@ export default function PlansSection({
             </Typography>
           </Paper>
         )}
-      </Box>
+      </Stack>
 
       <PlanEditorDialog
         open={editorOpen}
