@@ -44,6 +44,10 @@ spec:
               value: loadtest-captures
             - name: CAPTURE_DIR
               value: /captures
+            # "k8s" creates real batch/v1 Jobs; "noop" simulates job creation
+            # without touching a cluster (also the default when unset).
+            - name: ORCHESTRATOR
+              value: "k8s"
           resources:
             requests:
               cpu: 100m

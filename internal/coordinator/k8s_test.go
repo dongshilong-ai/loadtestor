@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -115,6 +117,9 @@ func TestBuildJob(t *testing.T) {
 	if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != spec.BackoffLimit {
 		t.Errorf("backoff limit = %v, want %d", job.Spec.BackoffLimit, spec.BackoffLimit)
 	}
+	if job.Spec.CompletionMode == nil || *job.Spec.CompletionMode != batchv1.IndexedCompletion {
+		t.Errorf("completion mode = %v, want Indexed", job.Spec.CompletionMode)
+	}
 	if job.Spec.TTLSecondsAfterFinished == nil || *job.Spec.TTLSecondsAfterFinished != 600 {
 		t.Errorf("ttl seconds after finished = %v, want 600", job.Spec.TTLSecondsAfterFinished)
 	}
@@ -205,6 +210,53 @@ func TestBuildJob(t *testing.T) {
 	}
 }
 
+func TestBuildJobDoesNotDuplicateCompletionIndex(t *testing.T) {
+	spec := testWorkerSpec()
+	spec.Env = map[string]string{
+		"JOB_COMPLETION_INDEX": "7",
+		"ALPHA":                "first",
+	}
+	k := NewK8sOrchestrator(fake.NewClientset())
+
+	job := k.buildJob(spec)
+	worker := findContainer(t, job.Spec.Template.Spec.Containers, "worker")
+
+	var found []corev1.EnvVar
+	for _, e := range worker.Env {
+		if e.Name == "JOB_COMPLETION_INDEX" {
+			found = append(found, e)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("JOB_COMPLETION_INDEX entries = %d, want 1: %#v", len(found), worker.Env)
+	}
+	if found[0].Value != "7" {
+		t.Errorf("JOB_COMPLETION_INDEX value = %q, want 7", found[0].Value)
+	}
+	if found[0].ValueFrom != nil {
+		t.Errorf("JOB_COMPLETION_INDEX unexpectedly has valueFrom: %#v", found[0].ValueFrom)
+	}
+}
+
+func TestBuildJobSanitizesRunIDLabel(t *testing.T) {
+	spec := testWorkerSpec()
+	spec.RunID = "Run_ABC/123 And.A-Very-Long-Identifier-That-Exceeds-The-Sixty-Three-Character-Limit"
+	k := NewK8sOrchestrator(fake.NewClientset())
+
+	job := k.buildJob(spec)
+	label := job.Labels["run-id"]
+	if len(label) > 63 {
+		t.Errorf("run-id label length = %d, want <=63: %q", len(label), label)
+	}
+	valid := regexp.MustCompile(`^[a-z0-9-]+$`)
+	if !valid.MatchString(label) {
+		t.Errorf("run-id label %q contains invalid characters", label)
+	}
+	if label != job.Spec.Template.Labels["run-id"] {
+		t.Errorf("job/pod run-id labels differ: %q / %q", label, job.Spec.Template.Labels["run-id"])
+	}
+}
+
 func hasCapability(caps []corev1.Capability, want corev1.Capability) bool {
 	for _, c := range caps {
 		if c == want {
@@ -218,7 +270,10 @@ func TestBuildConfigMap(t *testing.T) {
 	spec := testWorkerSpec()
 	k := NewK8sOrchestrator(fake.NewClientset())
 
-	cm := k.buildConfigMap(spec)
+	cm, err := k.buildConfigMap(spec)
+	if err != nil {
+		t.Fatalf("buildConfigMap error: %v", err)
+	}
 
 	if cm.Name != spec.Name+"-shards" {
 		t.Errorf("configmap name = %q, want %q", cm.Name, spec.Name+"-shards")
@@ -271,6 +326,17 @@ func TestCreateCreatesConfigMapAndJob(t *testing.T) {
 	if job.Name != spec.Name {
 		t.Errorf("job name = %q, want %q", job.Name, spec.Name)
 	}
+
+	if len(cm.OwnerReferences) != 1 {
+		t.Fatalf("configmap owner references = %d, want 1: %#v", len(cm.OwnerReferences), cm.OwnerReferences)
+	}
+	ref := cm.OwnerReferences[0]
+	if ref.APIVersion != "batch/v1" || ref.Kind != "Job" || ref.Name != job.Name {
+		t.Errorf("configmap owner reference = %#v, want batch/v1 Job %q", ref, job.Name)
+	}
+	if job.UID != "" && ref.UID != job.UID {
+		t.Errorf("configmap owner UID = %q, want job UID %q", ref.UID, job.UID)
+	}
 }
 
 func TestCreateIsIdempotent(t *testing.T) {
@@ -304,6 +370,13 @@ func TestCreateIsIdempotent(t *testing.T) {
 	}
 	if len(configMaps.Items) != 1 {
 		t.Errorf("configmaps = %d, want 1", len(configMaps.Items))
+	}
+	cm, err := client.CoreV1().ConfigMaps(spec.Namespace).Get(ctx, spec.Name+"-shards", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get configmap: %v", err)
+	}
+	if len(cm.OwnerReferences) != 1 {
+		t.Errorf("idempotent Create dropped configmap owner references: %#v", cm.OwnerReferences)
 	}
 }
 

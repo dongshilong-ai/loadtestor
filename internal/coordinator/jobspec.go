@@ -111,15 +111,20 @@ func JobName(runID string) string {
 	return sanitizeJobName("run-" + runID)
 }
 
-// sanitizeJobName lowercases name, collapses every run of non-alphanumeric
-// characters into a single dash, trims leading/trailing dashes and truncates to
-// the 63-character Kubernetes name limit.
+// sanitizeJobName returns a Kubernetes-safe Job name for a run identifier.
 func sanitizeJobName(name string) string {
-	name = strings.ToLower(name)
+	return sanitizeLabelValue(name)
+}
+
+// sanitizeLabelValue lowercases value, collapses every run of non-alphanumeric
+// characters into a single dash, trims leading/trailing dashes and truncates to
+// the 63-character Kubernetes name/label-value limit.
+func sanitizeLabelValue(value string) string {
+	value = strings.ToLower(value)
 
 	var b strings.Builder
 	pendingDash := false
-	for _, r := range name {
+	for _, r := range value {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
 			if pendingDash && b.Len() > 0 {
 				b.WriteByte('-')

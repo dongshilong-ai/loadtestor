@@ -4,11 +4,11 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: shards
+  name: run-example-shards
   namespace: loadtest
 data:
   shards.json: |
     [
-      {"index": 0, "endpoint": "10.0.0.1:9876", "count": 500},
-      {"index": 1, "endpoint": "10.0.0.2:9876", "count": 500}
+      {"run_id": "example", "id": 0, "start_index": 0, "count": 500, "rate": 50, "seed": 1},
+      {"run_id": "example", "id": 1, "start_index": 500, "count": 500, "rate": 50, "seed": 2}
     ]

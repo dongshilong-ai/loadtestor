@@ -8,18 +8,19 @@ metadata:
   name: run-example
   namespace: loadtest
   labels:
-    app.kubernetes.io/name: loadtest-worker
-    loadtest/run-id: run-example
+    app: loadtest
+    run-id: example
 spec:
   completions: 2
   parallelism: 2
+  completionMode: Indexed
   backoffLimit: 0
   ttlSecondsAfterFinished: 600
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: loadtest-worker
-        loadtest/run-id: run-example
+        app: loadtest
+        run-id: example
     spec:
       restartPolicy: Never
       containers:
@@ -45,7 +46,7 @@ spec:
           volumeMounts:
             - name: captures
               mountPath: /captures
-            - name: shards
+            - name: run-example-shards
               mountPath: /config
           resources:
             requests:
@@ -81,6 +82,6 @@ spec:
         - name: captures
           persistentVolumeClaim:
             claimName: loadtest-captures
-        - name: shards
+        - name: run-example-shards
           configMap:
-            name: shards
+            name: run-example-shards

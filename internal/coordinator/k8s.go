@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 )
 
 const (
@@ -45,12 +46,14 @@ func (k *K8sOrchestrator) Create(ctx context.Context, spec WorkerJobSpec) (strin
 	}
 
 	job := k.buildJob(spec)
-	if _, err := k.Client.BatchV1().Jobs(spec.Namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
+	created, err := k.Client.BatchV1().Jobs(spec.Namespace).Create(ctx, job, metav1.CreateOptions{})
+	if err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			return job.Name, nil
 		}
 		return "", fmt.Errorf("create job %s/%s: %w", spec.Namespace, job.Name, err)
 	}
+	k.attachConfigMapOwner(ctx, spec, created)
 	return job.Name, nil
 }
 
@@ -69,7 +72,10 @@ func (k *K8sOrchestrator) Delete(ctx context.Context, namespace, name string) er
 
 func (k *K8sOrchestrator) ensureConfigMap(ctx context.Context, spec WorkerJobSpec) error {
 	configMaps := k.Client.CoreV1().ConfigMaps(spec.Namespace)
-	desired := k.buildConfigMap(spec)
+	desired, err := k.buildConfigMap(spec)
+	if err != nil {
+		return fmt.Errorf("build configmap %s/%s: %w", spec.Namespace, spec.Name+shardsConfigMapSuffix, err)
+	}
 
 	if _, err := configMaps.Create(ctx, desired, metav1.CreateOptions{}); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
@@ -80,6 +86,7 @@ func (k *K8sOrchestrator) ensureConfigMap(ctx context.Context, spec WorkerJobSpe
 			return fmt.Errorf("get configmap %s/%s: %w", spec.Namespace, desired.Name, getErr)
 		}
 		desired.ResourceVersion = existing.ResourceVersion
+		desired.OwnerReferences = existing.OwnerReferences
 		if _, updateErr := configMaps.Update(ctx, desired, metav1.UpdateOptions{}); updateErr != nil {
 			return fmt.Errorf("update configmap %s/%s: %w", spec.Namespace, desired.Name, updateErr)
 		}
@@ -87,12 +94,33 @@ func (k *K8sOrchestrator) ensureConfigMap(ctx context.Context, spec WorkerJobSpe
 	return nil
 }
 
+// attachConfigMapOwner best-effort points the shards ConfigMap at the created
+// Job so TTL garbage collection removes both together. Failures are ignored:
+// the Job and ConfigMap are already usable without the reference.
+func (k *K8sOrchestrator) attachConfigMapOwner(ctx context.Context, spec WorkerJobSpec, job *batchv1.Job) {
+	configMaps := k.Client.CoreV1().ConfigMaps(spec.Namespace)
+	name := spec.Name + shardsConfigMapSuffix
+	cm, err := configMaps.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return
+	}
+	cm.OwnerReferences = []metav1.OwnerReference{
+		{
+			APIVersion: "batch/v1",
+			Kind:       "Job",
+			Name:       job.Name,
+			UID:        job.UID,
+		},
+	}
+	_, _ = configMaps.Update(ctx, cm, metav1.UpdateOptions{})
+}
+
 // buildJob renders the batch/v1 Job for spec. It is pure so it can be unit
 // tested without a cluster.
 func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 	labels := map[string]string{
 		"app":    "loadtest",
-		"run-id": spec.RunID,
+		"run-id": sanitizeLabelValue(spec.RunID),
 	}
 
 	return &batchv1.Job{
@@ -104,6 +132,7 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 		Spec: batchv1.JobSpec{
 			Parallelism:             &spec.Parallelism,
 			Completions:             &spec.Completions,
+			CompletionMode:          ptr.To(batchv1.IndexedCompletion),
 			BackoffLimit:            &spec.BackoffLimit,
 			TTLSecondsAfterFinished: int32Ptr(jobTTLSeconds),
 			Template: corev1.PodTemplateSpec{
@@ -187,22 +216,24 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 
 // buildConfigMap renders the ConfigMap containing spec.Shards as JSON under the
 // shards.json key.
-func (k *K8sOrchestrator) buildConfigMap(spec WorkerJobSpec) *corev1.ConfigMap {
-	// model.Shard is a plain struct of primitives, so Marshal cannot fail.
-	data, _ := json.Marshal(spec.Shards)
+func (k *K8sOrchestrator) buildConfigMap(spec WorkerJobSpec) (*corev1.ConfigMap, error) {
+	data, err := json.Marshal(spec.Shards)
+	if err != nil {
+		return nil, fmt.Errorf("marshal shards: %w", err)
+	}
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      spec.Name + shardsConfigMapSuffix,
 			Namespace: spec.Namespace,
 			Labels: map[string]string{
 				"app":    "loadtest",
-				"run-id": spec.RunID,
+				"run-id": sanitizeLabelValue(spec.RunID),
 			},
 		},
 		Data: map[string]string{
 			shardsDataKey: string(data),
 		},
-	}
+	}, nil
 }
 
 // workerEnv renders spec.Env in sorted key order, then appends the Downward API
@@ -218,14 +249,16 @@ func workerEnv(env map[string]string) []corev1.EnvVar {
 	for _, name := range keys {
 		out = append(out, corev1.EnvVar{Name: name, Value: env[name]})
 	}
-	out = append(out, corev1.EnvVar{
-		Name: "JOB_COMPLETION_INDEX",
-		ValueFrom: &corev1.EnvVarSource{
-			FieldRef: &corev1.ObjectFieldSelector{
-				FieldPath: "metadata.annotations['batch.kubernetes.io/job-completion-index']",
+	if _, ok := env["JOB_COMPLETION_INDEX"]; !ok {
+		out = append(out, corev1.EnvVar{
+			Name: "JOB_COMPLETION_INDEX",
+			ValueFrom: &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{
+					FieldPath: "metadata.annotations['batch.kubernetes.io/job-completion-index']",
+				},
 			},
-		},
-	})
+		})
+	}
 	return out
 }
 

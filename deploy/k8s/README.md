@@ -61,7 +61,14 @@ Never apply `examples/secret.yaml` as-is; use it only as a template.
 
 ## Orchestration status
 
-The API currently wires `coordinator.NoopOrchestrator`, which simulates Job
-creation without touching a cluster. The manifests here describe the intended
-cluster shape; the real client-go-backed `JobOrchestrator` (rendering Jobs like
-`examples/worker-job.yaml`) is deferred.
+The API supports two orchestrators, selected with the `ORCHESTRATOR` env var:
+
+- `k8s` (set in `api.yaml`) — the client-go-backed coordinator creates
+  `batch/v1` Jobs and per-run `<job>-shards` ConfigMaps. Jobs use `Indexed`
+  completion, so each worker selects its shard with `JOB_COMPLETION_INDEX`.
+- `noop` (the default when unset) — simulates Job creation without touching a
+  cluster.
+
+The manifests under `examples/` illustrate the coordinator's rendered output
+(and remain useful for manual testing), but the coordinator does not consume
+them and a directory apply does not recurse into them.
