@@ -27,6 +27,8 @@ type fakeStore struct {
 	mixes       map[string]store.MixRecord
 	instruments []string
 	catalogs    map[string]map[string]any
+	runs        map[string]store.RunRecord
+	shards      map[string][]store.ShardRecord
 }
 
 func newFakeStore() *fakeStore {
@@ -34,6 +36,8 @@ func newFakeStore() *fakeStore {
 		templates: map[string]store.TemplateRecord{},
 		rules:     map[string]store.RuleRecord{},
 		mixes:     map[string]store.MixRecord{},
+		runs:      map[string]store.RunRecord{},
+		shards:    map[string][]store.ShardRecord{},
 	}
 }
 

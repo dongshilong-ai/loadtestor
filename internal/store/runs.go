@@ -10,13 +10,15 @@ import (
 )
 
 type RunRecord struct {
-	ID, Name, MixID string
-	TargetRate      float64
-	DurationSec     int
-	WorkerCount     int
-	Endpoints       []string
-	Seed            int64
-	State           string
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	MixID       string   `json:"mix_id"`
+	TargetRate  float64  `json:"target_rate"`
+	DurationSec int      `json:"duration_sec"`
+	WorkerCount int      `json:"worker_count"`
+	Endpoints   []string `json:"endpoints"`
+	Seed        int64    `json:"seed"`
+	State       string   `json:"state"`
 }
 
 func (db *DB) CreateRun(ctx context.Context, r RunRecord) error {
@@ -55,6 +57,34 @@ func (db *DB) GetRun(ctx context.Context, id string) (RunRecord, error) {
 	return r, nil
 }
 
+func (db *DB) ListRuns(ctx context.Context) ([]RunRecord, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT id::text,name,COALESCE(mix_id::text,''),target_rate,duration_sec,worker_count,endpoints,seed,state
+		FROM runs ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	defer rows.Close()
+
+	runs := make([]RunRecord, 0)
+	for rows.Next() {
+		var r RunRecord
+		var endpoints []byte
+		if err := rows.Scan(&r.ID, &r.Name, &r.MixID, &r.TargetRate, &r.DurationSec,
+			&r.WorkerCount, &endpoints, &r.Seed, &r.State); err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+		if err := json.Unmarshal(endpoints, &r.Endpoints); err != nil {
+			return nil, fmt.Errorf("unmarshal run endpoints: %w", err)
+		}
+		runs = append(runs, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	return runs, nil
+}
+
 func (db *DB) UpdateRunState(ctx context.Context, id, state string) error {
 	tag, err := db.Pool.Exec(ctx, `UPDATE runs SET state=$2 WHERE id=$1`, id, state)
 	if err != nil {
@@ -67,13 +97,13 @@ func (db *DB) UpdateRunState(ctx context.Context, id, state string) error {
 }
 
 type ShardRecord struct {
-	RunID      string
-	ShardID    int
-	StartIndex int64
-	Count      int64
-	Rate       float64
-	State      string
-	WorkerPod  string
+	RunID      string  `json:"run_id"`
+	ShardID    int     `json:"id"`
+	StartIndex int64   `json:"start_index"`
+	Count      int64   `json:"count"`
+	Rate       float64 `json:"rate"`
+	State      string  `json:"state"`
+	WorkerPod  string  `json:"worker_pod"`
 }
 
 func (db *DB) InsertShards(ctx context.Context, shards []ShardRecord) error {

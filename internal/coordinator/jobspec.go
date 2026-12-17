@@ -81,7 +81,7 @@ func BuildWorkerJobSpec(run model.Run, shards []model.Shard, o Options) (WorkerJ
 	parallelism := int32(len(shards))
 
 	spec := WorkerJobSpec{
-		Name:         sanitizeJobName("run-" + run.ID),
+		Name:         JobName(run.ID),
 		Namespace:    o.Namespace,
 		Parallelism:  parallelism,
 		Completions:  parallelism,
@@ -103,6 +103,12 @@ func BuildWorkerJobSpec(run model.Run, shards []model.Shard, o Options) (WorkerJ
 		},
 	}
 	return spec, nil
+}
+
+// JobName returns the Kubernetes Job name for a run. It is the single source
+// of truth used by both BuildWorkerJobSpec and Coordinator.Stop.
+func JobName(runID string) string {
+	return sanitizeJobName("run-" + runID)
 }
 
 // sanitizeJobName lowercases name, collapses every run of non-alphanumeric

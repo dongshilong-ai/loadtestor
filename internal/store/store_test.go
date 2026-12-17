@@ -228,3 +228,61 @@ func TestUpsertAggIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestListRunsOrderedByCreatedAtDesc(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	older := RunRecord{
+		ID: randomUUID(t), Name: "older", TargetRate: 5, DurationSec: 10,
+		WorkerCount: 1, Endpoints: []string{"a:1"}, Seed: 1, State: "PENDING",
+	}
+	newer := RunRecord{
+		ID: randomUUID(t), Name: "newer", TargetRate: 7, DurationSec: 20,
+		WorkerCount: 2, Endpoints: []string{"b:2"}, Seed: 2, State: "PENDING",
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(),
+			`DELETE FROM runs WHERE id=ANY($1)`, []string{older.ID, newer.ID})
+	})
+	if err := db.CreateRun(ctx, older); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateRun(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE runs SET created_at=$2 WHERE id=$1`, older.ID, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE runs SET created_at=$2 WHERE id=$1`, newer.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := db.ListRuns(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderIdx, newerIdx := -1, -1
+	for i, r := range list {
+		switch r.ID {
+		case older.ID:
+			olderIdx = i
+			if !reflect.DeepEqual(r, older) {
+				t.Fatalf("older mismatch:\n got %+v\nwant %+v", r, older)
+			}
+		case newer.ID:
+			newerIdx = i
+			if !reflect.DeepEqual(r, newer) {
+				t.Fatalf("newer mismatch:\n got %+v\nwant %+v", r, newer)
+			}
+		}
+	}
+	if olderIdx < 0 || newerIdx < 0 {
+		t.Fatalf("missing runs: older=%d newer=%d", olderIdx, newerIdx)
+	}
+	if newerIdx > olderIdx {
+		t.Fatalf("order wrong: newer at %d, older at %d", newerIdx, olderIdx)
+	}
+}

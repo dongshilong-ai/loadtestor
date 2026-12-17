@@ -13,6 +13,7 @@ import (
 
 type handlers struct {
 	store Store
+	runs  RunService
 }
 
 type errorBody struct {

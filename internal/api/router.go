@@ -6,9 +6,16 @@ import (
 	"example.com/loadtest/web"
 )
 
-// NewRouter wires the REST API routes onto a Go 1.22 ServeMux.
+// NewRouter wires the REST API routes onto a Go 1.22 ServeMux. Runs are
+// planned and persisted, but no workload orchestrator is attached.
 func NewRouter(s Store) http.Handler {
-	h := &handlers{store: s}
+	return NewRouterWithRuns(s, nil)
+}
+
+// NewRouterWithRuns wires the REST API routes with an optional RunService for
+// starting and stopping run workloads. When runs is nil, runs stay PENDING.
+func NewRouterWithRuns(s Store, runs RunService) http.Handler {
+	h := &handlers{store: s, runs: runs}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /api/v1/templates", h.createTemplate)
@@ -30,6 +37,13 @@ func NewRouter(s Store) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/mixes/{id}", h.deleteMix)
 
 	mux.HandleFunc("GET /api/v1/instruments", h.listInstruments)
+
+	mux.HandleFunc("POST /api/v1/runs/plan", h.planRun)
+	mux.HandleFunc("POST /api/v1/runs", h.createRun)
+	mux.HandleFunc("GET /api/v1/runs", h.listRuns)
+	mux.HandleFunc("GET /api/v1/runs/{id}", h.getRun)
+	mux.HandleFunc("GET /api/v1/runs/{id}/status", h.getRunStatus)
+	mux.HandleFunc("POST /api/v1/runs/{id}/stop", h.stopRun)
 
 	// Static editor UI. More specific /api/v1 patterns above take precedence.
 	mux.Handle("GET /", http.FileServerFS(web.FS))

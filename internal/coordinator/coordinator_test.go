@@ -13,10 +13,11 @@ type createCall struct {
 }
 
 type mockOrchestrator struct {
-	created []createCall
-	name    string
-	err     error
-	deleted []string
+	created   []createCall
+	name      string
+	err       error
+	deleted   []string
+	deleteErr error
 }
 
 func (m *mockOrchestrator) Create(_ context.Context, spec WorkerJobSpec) (string, error) {
@@ -32,7 +33,7 @@ func (m *mockOrchestrator) Create(_ context.Context, spec WorkerJobSpec) (string
 
 func (m *mockOrchestrator) Delete(_ context.Context, namespace, name string) error {
 	m.deleted = append(m.deleted, namespace+"/"+name)
-	return nil
+	return m.deleteErr
 }
 
 func baseRun() model.Run {
@@ -165,5 +166,63 @@ func TestStartRequiresWorkerImage(t *testing.T) {
 	}
 	if len(mock.created) != 0 {
 		t.Error("Create should not be called when options invalid")
+	}
+}
+
+func TestStopDeletesSanitizedJobName(t *testing.T) {
+	mock := &mockOrchestrator{}
+	c := &Coordinator{Ork: mock, Options: validOptions()}
+
+	run := baseRun()
+	run.ID = "Run_ABC/123"
+	if err := c.Stop(context.Background(), run); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(mock.deleted) != 1 {
+		t.Fatalf("Delete called %d times, want 1", len(mock.deleted))
+	}
+	if want := "loadtest/" + JobName(run.ID); mock.deleted[0] != want {
+		t.Errorf("deleted = %q, want %q", mock.deleted[0], want)
+	}
+}
+
+func TestStopUsesDefaultNamespace(t *testing.T) {
+	mock := &mockOrchestrator{}
+	c := &Coordinator{Ork: mock}
+	if err := c.Stop(context.Background(), baseRun()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "loadtest/" + JobName("run1"); len(mock.deleted) != 1 || mock.deleted[0] != want {
+		t.Fatalf("deleted = %v, want [%s]", mock.deleted, want)
+	}
+}
+
+func TestStopWithoutOrchestrator(t *testing.T) {
+	c := &Coordinator{Options: validOptions()}
+	if err := c.Stop(context.Background(), baseRun()); err != nil {
+		t.Fatalf("Stop without orchestrator = %v, want nil", err)
+	}
+}
+
+func TestStopPropagatesError(t *testing.T) {
+	sentinel := errors.New("delete boom")
+	mock := &mockOrchestrator{deleteErr: sentinel}
+	c := &Coordinator{Ork: mock, Options: validOptions()}
+	if err := c.Stop(context.Background(), baseRun()); !errors.Is(err, sentinel) {
+		t.Fatalf("error = %v, want %v", err, sentinel)
+	}
+}
+
+func TestNoopOrchestrator(t *testing.T) {
+	var o NoopOrchestrator
+	name, err := o.Create(context.Background(), WorkerJobSpec{Name: "run-abc"})
+	if err != nil {
+		t.Fatalf("Create error: %v", err)
+	}
+	if name != "simulated-run-abc" {
+		t.Errorf("name = %q, want simulated-run-abc", name)
+	}
+	if err := o.Delete(context.Background(), "loadtest", "run-abc"); err != nil {
+		t.Errorf("Delete error: %v", err)
 	}
 }

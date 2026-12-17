@@ -1,0 +1,431 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"example.com/loadtest/internal/model"
+	"example.com/loadtest/internal/store"
+)
+
+func (f *fakeStore) CreateRun(_ context.Context, r store.RunRecord) error {
+	f.runs[r.ID] = r
+	return nil
+}
+
+func (f *fakeStore) GetRun(_ context.Context, id string) (store.RunRecord, error) {
+	r, ok := f.runs[id]
+	if !ok {
+		return store.RunRecord{}, store.ErrNotFound
+	}
+	return r, nil
+}
+
+func (f *fakeStore) UpdateRunState(_ context.Context, id, state string) error {
+	r, ok := f.runs[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	r.State = state
+	f.runs[id] = r
+	return nil
+}
+
+func (f *fakeStore) InsertShards(_ context.Context, shards []store.ShardRecord) error {
+	for _, s := range shards {
+		f.shards[s.RunID] = append(f.shards[s.RunID], s)
+	}
+	return nil
+}
+
+func (f *fakeStore) ListShards(_ context.Context, runID string) ([]store.ShardRecord, error) {
+	out := make([]store.ShardRecord, 0, len(f.shards[runID]))
+	out = append(out, f.shards[runID]...)
+	return out, nil
+}
+
+func (f *fakeStore) ListRuns(context.Context) ([]store.RunRecord, error) {
+	out := make([]store.RunRecord, 0, len(f.runs))
+	for _, r := range f.runs {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+type fakeRunService struct {
+	started  []model.Run
+	stopped  []model.Run
+	job      string
+	startErr error
+	stopErr  error
+}
+
+func (f *fakeRunService) Start(_ context.Context, run model.Run) (string, error) {
+	f.started = append(f.started, run)
+	if f.startErr != nil {
+		return "", f.startErr
+	}
+	if f.job != "" {
+		return f.job, nil
+	}
+	return "job-1", nil
+}
+
+func (f *fakeRunService) Stop(_ context.Context, run model.Run) error {
+	f.stopped = append(f.stopped, run)
+	return f.stopErr
+}
+
+const (
+	runID = "55555555-5555-4555-8555-555555555555"
+)
+
+type planShardResp struct {
+	ID         int     `json:"id"`
+	StartIndex int64   `json:"start_index"`
+	Count      int64   `json:"count"`
+	Rate       float64 `json:"rate"`
+	Seed       int64   `json:"seed"`
+}
+
+type planResp struct {
+	Total       int64           `json:"total"`
+	WorkerCount int             `json:"worker_count"`
+	Shards      []planShardResp `json:"shards"`
+}
+
+type createRunResp struct {
+	Run store.RunRecord `json:"run"`
+	Job string          `json:"job"`
+}
+
+type getRunResp struct {
+	Run    store.RunRecord     `json:"run"`
+	Shards []store.ShardRecord `json:"shards"`
+}
+
+type statusShardResp struct {
+	ID         int     `json:"id"`
+	StartIndex int64   `json:"start_index"`
+	Count      int64   `json:"count"`
+	Rate       float64 `json:"rate"`
+	State      string  `json:"state"`
+}
+
+type statusResp struct {
+	ID            string            `json:"id"`
+	State         string            `json:"state"`
+	TotalMessages int64             `json:"total_messages"`
+	Shards        []statusShardResp `json:"shards"`
+}
+
+func validRunBody() string {
+	return `{"name":"smoke","mix_id":"` + mixID + `","target_rate":10,"duration_sec":10,` +
+		`"worker_count":2,"endpoints":["a:1","b:2"],"seed":7}`
+}
+
+func createRun(t *testing.T, h http.Handler, body string) createRunResp {
+	t.Helper()
+	rec := do(t, h, http.MethodPost, "/api/v1/runs", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body %s", rec.Code, rec.Body)
+	}
+	return decode[createRunResp](t, rec)
+}
+
+func TestPlanRun(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), nil)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_rate":10,"duration_sec":10,"worker_count":3,"seed":42}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	if got.Total != 100 {
+		t.Errorf("total = %d, want 100", got.Total)
+	}
+	if got.WorkerCount != len(got.Shards) || got.WorkerCount != 3 {
+		t.Errorf("worker_count = %d, shards = %d, want 3/3", got.WorkerCount, len(got.Shards))
+	}
+	var sum int64
+	var start int64
+	for i, s := range got.Shards {
+		if s.ID != i {
+			t.Errorf("shard %d id = %d", i, s.ID)
+		}
+		if s.StartIndex != start {
+			t.Errorf("shard %d start = %d, want %d", i, s.StartIndex, start)
+		}
+		if i == 0 && s.Seed != 42 {
+			t.Errorf("first seed = %d, want 42", s.Seed)
+		}
+		sum += s.Count
+		start += s.Count
+	}
+	if sum != 100 || start != 100 {
+		t.Errorf("counts sum = %d, end = %d, want 100", sum, start)
+	}
+}
+
+func TestPlanRunInvalid(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), nil)
+	for _, body := range []string{
+		`{"duration_sec":10,"worker_count":2}`,
+		`{"target_rate":0,"duration_sec":10,"worker_count":2}`,
+		`{"target_rate":10,"duration_sec":0,"worker_count":2}`,
+		`{"target_rate":10,"duration_sec":10,"worker_count":0}`,
+		`{"target_rate":`,
+	} {
+		rec := do(t, h, http.MethodPost, "/api/v1/runs/plan", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s status = %d, body %s", body, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestPlanRunZeroTotal(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_rate":0.5,"duration_sec":1,"worker_count":1}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCreateRunWithService(t *testing.T) {
+	fs := newFakeStore()
+	svc := &fakeRunService{job: "run-job-1"}
+	h := NewRouterWithRuns(fs, svc)
+
+	got := createRun(t, h, validRunBody())
+	if !isUUIDv4Shape(got.Run.ID) {
+		t.Fatalf("run id %q is not a UUIDv4", got.Run.ID)
+	}
+	if got.Run.State != string(model.StateRunning) {
+		t.Errorf("state = %q, want RUNNING", got.Run.State)
+	}
+	if got.Run.MixID != mixID {
+		t.Errorf("mix_id = %q", got.Run.MixID)
+	}
+	if got.Job != "run-job-1" {
+		t.Errorf("job = %q", got.Job)
+	}
+	if len(svc.started) != 1 {
+		t.Fatalf("Start called %d times, want 1", len(svc.started))
+	}
+	if svc.started[0].ID != got.Run.ID {
+		t.Errorf("Start run id = %q, want %q", svc.started[0].ID, got.Run.ID)
+	}
+	if svc.started[0].State != model.StatePending {
+		t.Errorf("Start state = %q, want PENDING", svc.started[0].State)
+	}
+
+	stored, ok := fs.runs[got.Run.ID]
+	if !ok {
+		t.Fatalf("run %q not persisted", got.Run.ID)
+	}
+	if stored.State != string(model.StateRunning) {
+		t.Errorf("stored state = %q, want RUNNING", stored.State)
+	}
+	shards := fs.shards[got.Run.ID]
+	if len(shards) != 2 {
+		t.Fatalf("stored %d shards, want 2", len(shards))
+	}
+	var sum int64
+	for _, s := range shards {
+		if s.State != string(model.StatePending) {
+			t.Errorf("shard %d state = %q, want PENDING", s.ShardID, s.State)
+		}
+		sum += s.Count
+	}
+	if sum != 100 {
+		t.Errorf("shard counts sum = %d, want 100", sum)
+	}
+}
+
+func TestCreateRunValidation(t *testing.T) {
+	fs := newFakeStore()
+	svc := &fakeRunService{}
+	h := NewRouterWithRuns(fs, svc)
+	for _, body := range []string{
+		`{"target_rate":10,"duration_sec":10,"worker_count":2,"endpoints":["a:1"]}`,
+		`{"name":"n","duration_sec":10,"worker_count":2,"endpoints":["a:1"]}`,
+		`{"name":"n","target_rate":10,"worker_count":2,"endpoints":["a:1"]}`,
+		`{"name":"n","target_rate":10,"duration_sec":10,"endpoints":["a:1"]}`,
+		`{"name":"n","target_rate":10,"duration_sec":10,"worker_count":2,"endpoints":[]}`,
+		`{"name":"n","target_rate":10,"duration_sec":10,"worker_count":2,"endpoints":["a:1"],"mix_id":"not-a-uuid"}`,
+	} {
+		rec := do(t, h, http.MethodPost, "/api/v1/runs", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s status = %d, body %s", body, rec.Code, rec.Body)
+		}
+	}
+	if len(svc.started) != 0 {
+		t.Errorf("Start called %d times, want 0", len(svc.started))
+	}
+	if len(fs.runs) != 0 {
+		t.Errorf("persisted %d runs, want 0", len(fs.runs))
+	}
+}
+
+func TestCreateRunWithoutService(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouter(fs)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs", validRunBody())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[struct {
+		Run store.RunRecord `json:"run"`
+		Job *string         `json:"job"`
+	}](t, rec)
+	if got.Run.State != string(model.StatePending) {
+		t.Errorf("state = %q, want PENDING", got.Run.State)
+	}
+	if got.Job != nil {
+		t.Errorf("job = %q, want absent", *got.Job)
+	}
+	if fs.runs[got.Run.ID].State != string(model.StatePending) {
+		t.Errorf("stored state = %q, want PENDING", fs.runs[got.Run.ID].State)
+	}
+}
+
+func TestCreateRunStartFailure(t *testing.T) {
+	fs := newFakeStore()
+	svc := &fakeRunService{startErr: errors.New("create boom")}
+	h := NewRouterWithRuns(fs, svc)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs", validRunBody())
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if len(svc.started) != 1 {
+		t.Fatalf("Start called %d times, want 1", len(svc.started))
+	}
+	if len(fs.runs) != 1 {
+		t.Fatalf("persisted %d runs, want 1", len(fs.runs))
+	}
+	for _, r := range fs.runs {
+		if r.State != string(model.StateFailed) {
+			t.Errorf("state = %q, want FAILED", r.State)
+		}
+	}
+}
+
+func TestListRuns(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+	created := createRun(t, h, validRunBody())
+
+	rec := do(t, h, http.MethodGet, "/api/v1/runs", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	list := decode[[]store.RunRecord](t, rec)
+	if len(list) != 1 || list[0].ID != created.Run.ID {
+		t.Fatalf("list = %+v", list)
+	}
+}
+
+func TestGetRun(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+	created := createRun(t, h, validRunBody())
+
+	rec := do(t, h, http.MethodGet, "/api/v1/runs/"+created.Run.ID, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[getRunResp](t, rec)
+	if got.Run.ID != created.Run.ID {
+		t.Errorf("run id = %q", got.Run.ID)
+	}
+	if len(got.Shards) != 2 {
+		t.Fatalf("shards = %d, want 2", len(got.Shards))
+	}
+}
+
+func TestGetRunErrors(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), nil)
+	if rec := do(t, h, http.MethodGet, "/api/v1/runs/"+missingID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing status = %d, body %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, http.MethodGet, "/api/v1/runs/not-a-uuid", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRunStatus(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+	created := createRun(t, h, validRunBody())
+
+	rec := do(t, h, http.MethodGet, "/api/v1/runs/"+created.Run.ID+"/status", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[statusResp](t, rec)
+	if got.ID != created.Run.ID {
+		t.Errorf("id = %q", got.ID)
+	}
+	if got.State != string(model.StateRunning) {
+		t.Errorf("state = %q, want RUNNING", got.State)
+	}
+	if got.TotalMessages != 100 {
+		t.Errorf("total_messages = %d, want 100", got.TotalMessages)
+	}
+	if len(got.Shards) != 2 {
+		t.Fatalf("shards = %d, want 2", len(got.Shards))
+	}
+	var sum int64
+	for _, s := range got.Shards {
+		if s.State != string(model.StatePending) {
+			t.Errorf("shard %d state = %q, want PENDING", s.ID, s.State)
+		}
+		sum += s.Count
+	}
+	if sum != 100 {
+		t.Errorf("shard counts sum = %d, want 100", sum)
+	}
+}
+
+func TestStopRun(t *testing.T) {
+	fs := newFakeStore()
+	svc := &fakeRunService{}
+	h := NewRouterWithRuns(fs, svc)
+	created := createRun(t, h, validRunBody())
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/"+created.Run.ID+"/stop", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[struct {
+		Run store.RunRecord `json:"run"`
+	}](t, rec)
+	if got.Run.State != string(model.StateStopped) {
+		t.Errorf("state = %q, want STOPPED", got.Run.State)
+	}
+	if len(svc.stopped) != 1 {
+		t.Fatalf("Stop called %d times, want 1", len(svc.stopped))
+	}
+	if svc.stopped[0].ID != created.Run.ID {
+		t.Errorf("Stop run id = %q", svc.stopped[0].ID)
+	}
+	if fs.runs[created.Run.ID].State != string(model.StateStopped) {
+		t.Errorf("stored state = %q, want STOPPED", fs.runs[created.Run.ID].State)
+	}
+}
+
+func TestStopRunErrors(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), &fakeRunService{})
+	if rec := do(t, h, http.MethodPost, "/api/v1/runs/"+missingID+"/stop", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing status = %d, body %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/v1/runs/not-a-uuid/stop", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d, body %s", rec.Code, rec.Body)
+	}
+}

@@ -43,3 +43,22 @@ func (c *Coordinator) Start(ctx context.Context, run model.Run) (string, error) 
 	}
 	return c.Ork.Create(ctx, spec)
 }
+
+// Stop deletes the worker Job for run. A Coordinator without an orchestrator
+// is a no-op, matching its local/demo mode.
+func (c *Coordinator) Stop(ctx context.Context, run model.Run) error {
+	if c.Ork == nil {
+		return nil
+	}
+	return c.Ork.Delete(ctx, c.Options.withDefaults().Namespace, JobName(run.ID))
+}
+
+// NoopOrchestrator is a local/demo JobOrchestrator that simulates cluster
+// operations without creating anything. Real client-go support is deferred.
+type NoopOrchestrator struct{}
+
+func (NoopOrchestrator) Create(_ context.Context, spec WorkerJobSpec) (string, error) {
+	return "simulated-" + spec.Name, nil
+}
+
+func (NoopOrchestrator) Delete(context.Context, string, string) error { return nil }

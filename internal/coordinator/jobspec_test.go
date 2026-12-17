@@ -197,3 +197,28 @@ func TestBuildWorkerJobSpecNameSanitized(t *testing.T) {
 		t.Errorf("name %q ends with dash", spec.Name)
 	}
 }
+
+func TestJobNameIsSingleSourceForSpec(t *testing.T) {
+	run := sampleRun()
+	spec, err := BuildWorkerJobSpec(run, sampleShards(), sampleOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Name != JobName(run.ID) {
+		t.Errorf("spec name = %q, JobName = %q", spec.Name, JobName(run.ID))
+	}
+}
+
+func TestJobNameSanitizes(t *testing.T) {
+	got := JobName("Run_With Spaces/And.UPPER-and-a-very-long-identifier-that-exceeds-the-sixty-three-char-limit")
+	if !strings.HasPrefix(got, "run-") {
+		t.Errorf("JobName %q missing run- prefix", got)
+	}
+	if len(got) > 63 {
+		t.Errorf("JobName length = %d, want <=63", len(got))
+	}
+	valid := regexp.MustCompile(`^[a-z0-9-]+$`)
+	if !valid.MatchString(got) {
+		t.Errorf("JobName %q contains invalid characters", got)
+	}
+}

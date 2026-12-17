@@ -28,6 +28,13 @@ type Store interface {
 
 	ListInstruments(ctx context.Context) ([]string, error)
 	GetInstrumentCatalog(ctx context.Context) (map[string]map[string]any, error)
+
+	CreateRun(ctx context.Context, r store.RunRecord) error
+	GetRun(ctx context.Context, id string) (store.RunRecord, error)
+	ListRuns(ctx context.Context) ([]store.RunRecord, error)
+	UpdateRunState(ctx context.Context, id, state string) error
+	InsertShards(ctx context.Context, shards []store.ShardRecord) error
+	ListShards(ctx context.Context, runID string) ([]store.ShardRecord, error)
 }
 
 var _ Store = (*store.DB)(nil)
