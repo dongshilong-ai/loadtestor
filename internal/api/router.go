@@ -1,6 +1,10 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+
+	"example.com/loadtest/web"
+)
 
 // NewRouter wires the REST API routes onto a Go 1.22 ServeMux.
 func NewRouter(s Store) http.Handler {
@@ -26,6 +30,9 @@ func NewRouter(s Store) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/mixes/{id}", h.deleteMix)
 
 	mux.HandleFunc("GET /api/v1/instruments", h.listInstruments)
+
+	// Static editor UI. More specific /api/v1 patterns above take precedence.
+	mux.Handle("GET /", http.FileServerFS(web.FS))
 
 	return mux
 }

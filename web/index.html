@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoadTest Editor</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <h1>LoadTest Editor</h1>
+  </header>
+
+  <main>
+    <section id="templates-section">
+      <h2>Templates</h2>
+      <button id="refresh-templates" type="button">Refresh</button>
+      <div id="templates-error" class="error" hidden></div>
+      <ul id="templates-list" class="list"></ul>
+
+      <h3>New template</h3>
+      <form id="template-form">
+        <label>Name
+          <input name="name" required>
+        </label>
+        <label>Protocol
+          <select name="protocol">
+            <option value="fix">fix</option>
+            <option value="lme">lme</option>
+          </select>
+        </label>
+        <label>Body
+          <textarea name="body" rows="6" required placeholder="35=D|11=ORD{ClOrdID}|55={Symbol}|"></textarea>
+        </label>
+        <p class="hint">FIX fields are normally separated by SOH (\x01). Type the body as-is; SOH characters are not converted automatically.</p>
+        <button type="submit">Create template</button>
+      </form>
+      <div id="template-form-error" class="error" hidden></div>
+      <div id="template-form-ok" class="ok" hidden></div>
+    </section>
+
+    <section id="rules-section">
+      <h2>Rules</h2>
+      <label>Template
+        <select id="rules-template"></select>
+      </label>
+      <button id="refresh-rules" type="button">Load rules</button>
+      <div id="rules-error" class="error" hidden></div>
+      <ul id="rules-list" class="list"></ul>
+
+      <h3>Add rule</h3>
+      <form id="rule-form">
+        <label>Field
+          <input name="field" required placeholder="ClOrdID">
+        </label>
+        <label>Type
+          <select name="type">
+            <option value="seq">seq</option>
+            <option value="int_range">int_range</option>
+            <option value="decimal_range">decimal_range</option>
+            <option value="normal">normal</option>
+            <option value="choice">choice</option>
+            <option value="weighted">weighted</option>
+            <option value="lookup">lookup</option>
+            <option value="timestamp">timestamp</option>
+          </select>
+        </label>
+        <label>Params (JSON)
+          <textarea name="params" rows="4" placeholder='{"prefix":"X","start":1,"step":1}'>{"prefix":"X","start":1,"step":1}</textarea>
+        </label>
+        <button type="submit">Add rule</button>
+      </form>
+      <div id="rule-form-error" class="error" hidden></div>
+      <div id="rule-form-ok" class="ok" hidden></div>
+    </section>
+
+    <section id="mixes-section">
+      <h2>Mixes</h2>
+      <button id="refresh-mixes" type="button">Refresh</button>
+      <div id="mixes-error" class="error" hidden></div>
+      <ul id="mixes-list" class="list"></ul>
+
+      <h3>New mix</h3>
+      <form id="mix-form">
+        <label>Name
+          <input name="name" required>
+        </label>
+        <div id="mix-items"></div>
+        <button id="add-mix-item" type="button">Add template row</button>
+        <button type="submit">Create mix</button>
+      </form>
+      <div id="mix-form-error" class="error" hidden></div>
+      <div id="mix-form-ok" class="ok" hidden></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
