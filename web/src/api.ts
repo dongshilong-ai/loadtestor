@@ -1,13 +1,12 @@
 import type {
   CreateRunInput,
   CreateRunResult,
-  Mix,
-  MixInput,
   Plan,
-  PlanRequest,
+  PlanInput,
   Rule,
   RuleInput,
   Run,
+  RunDetail,
   RunEvent,
   RunStatus,
   Template,
@@ -59,8 +58,7 @@ export const api = {
     request<Template>("POST", "/api/v1/templates", input),
   updateTemplate: (id: string, input: TemplateInput) =>
     request<Template>("PUT", `/api/v1/templates/${id}`, input),
-  deleteTemplate: (id: string) =>
-    request<void>("DELETE", `/api/v1/templates/${id}`),
+  deleteTemplate: (id: string) => request<void>("DELETE", `/api/v1/templates/${id}`),
   validateTemplate: (id: string) =>
     request<ValidationResult>("POST", `/api/v1/templates/${id}/validate`),
 
@@ -69,14 +67,17 @@ export const api = {
   createRule: (input: RuleInput) => request<Rule>("POST", "/api/v1/rules", input),
   deleteRule: (id: string) => request<void>("DELETE", `/api/v1/rules/${id}`),
 
-  listMixes: () => request<Mix[]>("GET", "/api/v1/mixes"),
-  createMix: (input: MixInput) => request<Mix>("POST", "/api/v1/mixes", input),
+  listPlans: () => request<Plan[]>("GET", "/api/v1/plans"),
+  createPlan: (input: PlanInput) => request<Plan>("POST", "/api/v1/plans", input),
+  updatePlan: (id: string, input: PlanInput) =>
+    request<Plan>("PUT", `/api/v1/plans/${id}`, input),
+  deletePlan: (id: string) => request<void>("DELETE", `/api/v1/plans/${id}`),
+  listPlanRuns: (id: string) => request<Run[]>("GET", `/api/v1/plans/${id}/runs`),
 
   listRuns: () => request<Run[]>("GET", "/api/v1/runs"),
-  planRun: (input: PlanRequest) =>
-    request<Plan>("POST", "/api/v1/runs/plan", input),
   createRun: (input: CreateRunInput) =>
     request<CreateRunResult>("POST", "/api/v1/runs", input),
+  getRun: (id: string) => request<RunDetail>("GET", `/api/v1/runs/${id}`),
   getRunStatus: (id: string) =>
     request<RunStatus>("GET", `/api/v1/runs/${id}/status`),
   stopRun: (id: string) => request<Run>("POST", `/api/v1/runs/${id}/stop`),

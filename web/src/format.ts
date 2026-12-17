@@ -1,45 +1,47 @@
-const UNITS = ["B", "KB", "MB", "GB", "TB"];
-
-export function formatBytes(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n) || n === 0) {
-    return "0 B";
-  }
-  let value = Math.abs(n);
-  let unit = 0;
-  while (value >= 1024 && unit < UNITS.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const sign = n < 0 ? "-" : "";
-  return `${sign}${value.toFixed(2)} ${UNITS[unit]}`;
-}
-
-export function formatMessageSize(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n) || n <= 0) {
-    return "0 B";
-  }
-  if (n < 1024) {
-    return `${Number.isInteger(n) ? n.toString() : n.toFixed(1)} B`;
-  }
-  return formatBytes(n);
-}
-
-export function formatNum(n: number): string {
+export function formatNum(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
   return n.toLocaleString("en-US");
 }
 
-export function renderSOH(text: string): string {
-  return text.replace(/\x01/g, "|");
+export function formatMs(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  return `${n.toFixed(2)} ms`;
 }
 
-export function formatTime(ts: string): string {
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return "—";
+  }
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m ${secs}s`;
+}
+
+export function formatDateTime(ts: string | null | undefined): string {
+  if (!ts) return "—";
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return String(ts);
+  return date.toLocaleString();
+}
+
+export function formatTime(ts: string | null | undefined): string {
   if (!ts) return "";
   const date = new Date(ts);
   if (Number.isNaN(date.getTime())) return String(ts);
   return date.toLocaleTimeString();
 }
 
-export function shortId(id: string): string {
+export function renderSOH(text: string): string {
+  return text.replace(/\x01/g, "|");
+}
+
+export function shortId(id: string | null | undefined): string {
   return id ? id.slice(0, 8) : "";
 }
 

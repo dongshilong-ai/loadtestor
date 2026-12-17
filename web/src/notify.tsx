@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Alert, Snackbar } from "@mui/material";
 
 export type Severity = "success" | "info" | "warning" | "error";
+export type NotifyFn = (message: string, severity?: Severity) => void;
 
 export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;

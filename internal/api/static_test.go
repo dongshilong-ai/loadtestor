@@ -50,7 +50,7 @@ func TestStaticAssets(t *testing.T) {
 		combined.Write(body)
 	}
 
-	for _, want := range []string{"/api/v1/runs/plan", "/events", "no events yet"} {
+	for _, want := range []string{"/api/v1/templates/", "/api/v1/plans", "/api/v1/runs/"} {
 		if !strings.Contains(combined.String(), want) {
 			t.Fatalf("built UI bundle is missing %q", want)
 		}

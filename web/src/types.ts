@@ -13,67 +13,76 @@ export interface Rule {
   params: Record<string, unknown>;
 }
 
-export interface MixItem {
+export interface PlanItem {
   template_id: string;
   weight: number;
 }
 
-export interface Mix {
+export interface Plan {
   id: string;
   name: string;
-  items: MixItem[];
+  rate_per_worker: number;
+  items: PlanItem[];
 }
 
 export interface Run {
   id: string;
   name: string;
+  mix_id: string;
+  plan_name: string;
   state: string;
+  target_messages: number;
   target_rate: number;
   duration_sec: number;
   worker_count: number;
   endpoints: string[];
   seed: number;
-  mix_id?: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
-export interface PlanShard {
-  id: number;
-  start_index: number;
-  count: number;
-  rate: number;
-  seed: number;
+export interface RunStats {
+  run_id: string;
+  messages: number;
+  mean_ms: number;
+  min_ms: number;
+  max_ms: number;
+  p50_ms: number;
+  p80_ms: number;
+  p90_ms: number;
+  p99_ms: number;
 }
 
-export interface Plan {
-  total: number;
-  worker_count: number;
-  shards: PlanShard[];
-  avg_message_bytes: number;
-  est_payload_bytes: number;
-  est_pcap_bytes: number;
-}
-
-export interface StatusShard {
+export interface Shard {
   id: number;
   start_index: number;
   count: number;
   rate: number;
   state: string;
+}
+
+export interface RunDetail {
+  run: Run;
+  shards: Shard[];
+  stats: RunStats | null;
 }
 
 export interface RunStatus {
   id: string;
   state: string;
+  plan_name: string;
+  target_messages: number;
   total_messages: number;
-  shards: StatusShard[];
+  shards: Shard[];
 }
 
 export interface RunEvent {
-  id: string;
+  id: number;
+  run_id: string;
+  shard_id: number;
   ts: string;
   level: string;
   message: string;
-  shard_id?: number;
 }
 
 export interface ValidationResult {
@@ -95,27 +104,19 @@ export interface RuleInput {
   params: Record<string, unknown>;
 }
 
-export interface MixInput {
+export interface PlanInput {
   name: string;
-  items: MixItem[];
-}
-
-export interface PlanRequest {
-  target_rate: number;
-  duration_sec: number;
-  worker_count: number;
-  seed: number;
-  mix_id?: string;
+  rate_per_worker: number;
+  items: PlanItem[];
 }
 
 export interface CreateRunInput {
   name: string;
-  target_rate: number;
-  duration_sec: number;
+  plan_id: string;
+  target_messages: number;
   worker_count: number;
   endpoints: string[];
   seed: number;
-  mix_id?: string;
 }
 
 export interface CreateRunResult {

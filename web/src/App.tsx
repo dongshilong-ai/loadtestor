@@ -1,41 +1,193 @@
-import { useState } from "react";
-import { AppBar, Box, Container, Tab, Tabs, Toolbar, Typography } from "@mui/material";
-import TemplatesTab from "./components/TemplatesTab";
-import RulesTab from "./components/RulesTab";
-import MixesTab from "./components/MixesTab";
-import RunsTab from "./components/RunsTab";
+import { useState, type ReactNode } from "react";
+import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
+import MenuIcon from "@mui/icons-material/Menu";
+import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
+import {
+  AppBar,
+  Box,
+  Divider,
+  Drawer,
+  IconButton,
+  List,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  Toolbar,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
+import TemplatesSection from "./components/TemplatesSection";
+import PlansSection from "./components/PlansSection";
+import RunsSection from "./components/RunsSection";
+import RunLauncher from "./components/RunLauncher";
 
-const TABS = ["Templates", "Rules", "Mixes", "Runs"] as const;
+type Section = "templates" | "plans" | "runs";
+
+const DRAWER_WIDTH = 248;
+
+const NAV_ITEMS: { key: Section; label: string; icon: ReactNode }[] = [
+  { key: "templates", label: "Templates", icon: <DescriptionOutlinedIcon /> },
+  { key: "plans", label: "Plans", icon: <AccountTreeOutlinedIcon /> },
+  { key: "runs", label: "Runs", icon: <PlayCircleOutlineIcon /> },
+];
 
 export default function App() {
-  const [tab, setTab] = useState(0);
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
+
+  const [section, setSection] = useState<Section>("templates");
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [launcher, setLauncher] = useState<{ open: boolean; planId: string }>({
+    open: false,
+    planId: "",
+  });
+  const [runsRefreshKey, setRunsRefreshKey] = useState(0);
+
+  const navigate = (next: Section) => {
+    setSection(next);
+    setMobileOpen(false);
+  };
+
+  const openRun = (id: string) => {
+    setSelectedRunId(id);
+    navigate("runs");
+  };
+
+  const openPlan = (id: string) => {
+    setSelectedPlanId(id);
+    navigate("plans");
+  };
+
+  const openLauncher = (planId = "") => {
+    setLauncher({ open: true, planId });
+  };
+
+  const onRunCreated = (runId: string) => {
+    setLauncher({ open: false, planId: "" });
+    setRunsRefreshKey((key) => key + 1);
+    setSelectedRunId(runId);
+    navigate("runs");
+  };
+
+  const drawerContent = (
+    <Box sx={{ height: "100%" }}>
+      <Toolbar />
+      <Divider />
+      <List sx={{ px: 1.5, py: 1 }}>
+        {NAV_ITEMS.map((item) => {
+          const active = section === item.key;
+          return (
+            <ListItemButton
+              key={item.key}
+              selected={active}
+              onClick={() => navigate(item.key)}
+              sx={{
+                borderRadius: 2,
+                mb: 0.5,
+                "&.Mui-selected": {
+                  bgcolor: "rgba(37, 99, 235, 0.1)",
+                  "&:hover": { bgcolor: "rgba(37, 99, 235, 0.14)" },
+                },
+              }}
+            >
+              <ListItemIcon
+                sx={{
+                  minWidth: 40,
+                  color: active ? "primary.main" : "text.secondary",
+                }}
+              >
+                {item.icon}
+              </ListItemIcon>
+              <ListItemText
+                primary={item.label}
+                primaryTypographyProps={{ fontWeight: 600 }}
+              />
+            </ListItemButton>
+          );
+        })}
+      </List>
+    </Box>
+  );
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
-      <AppBar position="static">
+    <Box sx={{ display: "flex", minHeight: "100vh", bgcolor: "background.default" }}>
+      <AppBar position="fixed" sx={{ zIndex: (muiTheme) => muiTheme.zIndex.drawer + 1 }}>
         <Toolbar>
-          <Typography variant="h6" component="h1">
+          {!isDesktop && (
+            <IconButton
+              color="inherit"
+              edge="start"
+              onClick={() => setMobileOpen(true)}
+              sx={{ mr: 1 }}
+              aria-label="Open navigation"
+            >
+              <MenuIcon />
+            </IconButton>
+          )}
+          <PlayCircleOutlineIcon sx={{ mr: 1.5, opacity: 0.9 }} />
+          <Typography variant="h6" sx={{ fontWeight: 700, letterSpacing: 0.2 }}>
             LoadTest Control
           </Typography>
         </Toolbar>
-        <Tabs
-          value={tab}
-          onChange={(_event, value: number) => setTab(value)}
-          textColor="inherit"
-          indicatorColor="secondary"
-          sx={{ px: 2 }}
-        >
-          {TABS.map((label) => (
-            <Tab key={label} label={label} />
-          ))}
-        </Tabs>
       </AppBar>
-      <Container maxWidth="lg" sx={{ py: 4 }}>
-        {tab === 0 && <TemplatesTab />}
-        {tab === 1 && <RulesTab />}
-        {tab === 2 && <MixesTab />}
-        {tab === 3 && <RunsTab />}
-      </Container>
+
+      <Box component="nav" sx={{ width: { xs: 0, md: DRAWER_WIDTH }, flexShrink: { md: 0 } }}>
+        <Drawer
+          variant={isDesktop ? "permanent" : "temporary"}
+          open={isDesktop ? true : mobileOpen}
+          onClose={() => setMobileOpen(false)}
+          ModalProps={{ keepMounted: true }}
+          sx={{
+            "& .MuiDrawer-paper": {
+              width: DRAWER_WIDTH,
+              boxSizing: "border-box",
+              borderRight: "1px solid",
+              borderColor: "divider",
+            },
+          }}
+        >
+          {drawerContent}
+        </Drawer>
+      </Box>
+
+      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 2, md: 4 } }}>
+        <Toolbar />
+        {section === "templates" && (
+          <TemplatesSection
+            selectedTemplateId={selectedTemplateId}
+            onSelectTemplate={setSelectedTemplateId}
+          />
+        )}
+        {section === "plans" && (
+          <PlansSection
+            selectedPlanId={selectedPlanId}
+            onSelectPlan={setSelectedPlanId}
+            onOpenRun={openRun}
+            onLaunch={openLauncher}
+          />
+        )}
+        {section === "runs" && (
+          <RunsSection
+            selectedRunId={selectedRunId}
+            onSelectRun={setSelectedRunId}
+            onOpenPlan={openPlan}
+            onNewRun={() => openLauncher("")}
+            refreshKey={runsRefreshKey}
+          />
+        )}
+      </Box>
+
+      <RunLauncher
+        open={launcher.open}
+        initialPlanId={launcher.planId}
+        onClose={() => setLauncher({ open: false, planId: "" })}
+        onCreated={onRunCreated}
+      />
     </Box>
   );
 }
