@@ -43,6 +43,7 @@ export interface Run {
 
 export interface RunStats {
   run_id: string;
+  protocol?: string;
   messages: number;
   mean_ms: number;
   min_ms: number;
@@ -65,6 +66,7 @@ export interface RunDetail {
   run: Run;
   shards: Shard[];
   stats: RunStats | null;
+  stats_by_protocol?: Record<string, RunStats | null>;
 }
 
 export interface RunStatus {

@@ -148,7 +148,10 @@ function RunDetailView({
   }
 
   const run = detail.run;
-  const stats = detail.stats;
+  const statsByProtocol = detail.stats_by_protocol ?? {
+    FIX: detail.stats ?? null,
+    BIN: null,
+  };
   const currentState = status?.state ?? run.state;
   const duration = durationMeta(run);
   const shards = status?.shards ?? detail.shards;
@@ -281,7 +284,7 @@ function RunDetailView({
 
       <Divider sx={{ my: 2 }} />
 
-      <RunResults stats={stats} />
+      <RunResults statsByProtocol={statsByProtocol} />
     </Paper>
   );
 }

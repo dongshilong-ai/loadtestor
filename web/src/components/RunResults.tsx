@@ -1,7 +1,10 @@
+import { useState } from "react";
 import BarChartIcon from "@mui/icons-material/BarChart";
-import { Box, Chip, Paper, Stack, Typography } from "@mui/material";
+import { Box, Chip, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
 import type { RunStats } from "../types";
 import { formatMs, formatNum } from "../format";
+
+type Protocol = "FIX" | "BIN";
 
 function ResultTile({
   label,
@@ -83,8 +86,21 @@ function PercentileRow({
   );
 }
 
-export default function RunResults({ stats }: { stats: RunStats | null }) {
+export default function RunResults({
+  statsByProtocol,
+}: {
+  statsByProtocol: Record<string, RunStats | null>;
+}) {
+  const fixStats = statsByProtocol.FIX ?? null;
+  const binStats = statsByProtocol.BIN ?? null;
+
+  const [selected, setSelected] = useState<Protocol | null>(null);
+  const auto: Protocol = !fixStats && binStats ? "BIN" : "FIX";
+  const active = selected ?? auto;
+  const stats = active === "FIX" ? fixStats : binStats;
+
   const scale = stats ? (stats.p99_ms > 0 ? stats.p99_ms : stats.max_ms) : 0;
+
   return (
     <Paper
       elevation={2}
@@ -93,10 +109,11 @@ export default function RunResults({ stats }: { stats: RunStats | null }) {
       <Box
         sx={{
           px: 3,
-          py: 1.75,
+          py: 1.25,
           display: "flex",
           alignItems: "center",
           gap: 1,
+          flexWrap: "wrap",
           background:
             "linear-gradient(90deg, rgba(37,99,235,0.10), rgba(124,58,237,0.07))",
           borderBottom: "1px solid",
@@ -104,18 +121,34 @@ export default function RunResults({ stats }: { stats: RunStats | null }) {
         }}
       >
         <BarChartIcon color="primary" fontSize="small" />
-        <Typography variant="subtitle1" fontWeight={700}>
+        <Typography variant="subtitle1" fontWeight={700} sx={{ mr: "auto" }}>
           Turnaround results
         </Typography>
-        <Box sx={{ flexGrow: 1 }} />
+        <Tabs
+          value={active}
+          onChange={(_event, value: Protocol) => setSelected(value)}
+          aria-label="Turnaround protocol"
+          sx={{
+            minHeight: 36,
+            "& .MuiTab-root": {
+              minHeight: 36,
+              py: 0.5,
+              px: 2,
+              fontWeight: 700,
+            },
+          }}
+        >
+          <Tab value="FIX" label={`FIX${fixStats ? ` (${formatNum(fixStats.messages)})` : ""}`} />
+          <Tab value="BIN" label={`BIN${binStats ? ` (${formatNum(binStats.messages)})` : ""}`} />
+        </Tabs>
         {stats && <Chip size="small" label={`${formatNum(stats.messages)} messages`} />}
       </Box>
 
       <Box sx={{ p: 3 }}>
         {!stats ? (
           <Typography color="text.secondary">
-            Awaiting analysis — per-order turnaround results appear here after the capture is
-            parsed.
+            Awaiting {active} analysis — per-order turnaround results appear here after the
+            capture is parsed.
           </Typography>
         ) : (
           <>
