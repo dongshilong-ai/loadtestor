@@ -16,7 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import { api } from "../api";
-import type { Rule } from "../types";
+import type { Rule, Template } from "../types";
 import { errorMessage, type NotifyFn } from "../notify";
 import {
   ADVANCED_EXAMPLES,
@@ -25,7 +25,7 @@ import {
   ruleSummary,
 } from "../rules";
 
-type Mechanism = "seq" | "range" | "list" | "advanced";
+type Mechanism = "seq" | "range" | "list" | "ref" | "advanced";
 type Direction = "increase" | "decrease";
 type RangeType = "int_range" | "decimal_range";
 type ListType = "choice" | "weighted";
@@ -50,6 +50,13 @@ function buildRule(
   valuesText: string,
   advancedType: string,
   advancedParams: string,
+  refField: string,
+  refTemplate: string,
+  refMode: string,
+  refLookback: string,
+  refPrefix: string,
+  refStart: string,
+  refStep: string,
 ): RuleDraft | { error: string } {
   if (!field.trim()) return { error: "Field is required" };
 
@@ -121,6 +128,28 @@ function buildRule(
     return { type: "weighted", params: { values } };
   }
 
+  if (mechanism === "ref") {
+    const lookback = Number(refLookback);
+    const startNum = Number(refStart);
+    const stepNum = Number(refStep);
+    if (!Number.isFinite(lookback) || lookback <= 0) {
+      return { error: "Lookback must be a positive number" };
+    }
+    if (!Number.isFinite(startNum) || !Number.isFinite(stepNum)) {
+      return { error: "Fallback start and step must be numbers" };
+    }
+    const params: Record<string, unknown> = {
+      ref_field: refField.trim() || "ClOrdID",
+      mode: refMode === "random" ? "random" : "previous",
+      max_lookback: Math.round(lookback),
+      fallback_prefix: refPrefix,
+      fallback_start: startNum,
+      fallback_step: stepNum,
+    };
+    if (refTemplate) params.template_id = refTemplate;
+    return { type: "ref", params };
+  }
+
   let parsed: Record<string, unknown> = {};
   const raw = advancedParams.trim();
   if (raw) {
@@ -135,9 +164,11 @@ function buildRule(
 
 export default function RulesManager({
   templateId,
+  templates,
   notify,
 }: {
   templateId: string;
+  templates: Template[];
   notify: NotifyFn;
 }) {
   const [rules, setRules] = useState<Rule[]>([]);
@@ -158,6 +189,14 @@ export default function RulesManager({
   const [valuesText, setValuesText] = useState("A, B, C");
   const [advancedType, setAdvancedType] = useState<string>("normal");
   const [advancedParams, setAdvancedParams] = useState(ADVANCED_EXAMPLES.normal);
+
+  const [refField, setRefField] = useState("ClOrdID");
+  const [refTemplate, setRefTemplate] = useState("");
+  const [refMode, setRefMode] = useState<"previous" | "random">("previous");
+  const [refLookback, setRefLookback] = useState("1000");
+  const [refPrefix, setRefPrefix] = useState("ORD");
+  const [refStart, setRefStart] = useState("1");
+  const [refStep, setRefStep] = useState("1");
 
   const load = async () => {
     setLoading(true);
@@ -196,6 +235,13 @@ export default function RulesManager({
       valuesText,
       advancedType,
       advancedParams,
+      refField,
+      refTemplate,
+      refMode,
+      refLookback,
+      refPrefix,
+      refStart,
+      refStep,
     );
     if ("error" in built) {
       notify(built.error, "error");
@@ -316,6 +362,7 @@ export default function RulesManager({
                 <MenuItem value="seq">Increase / Decrease</MenuItem>
                 <MenuItem value="range">Random from range</MenuItem>
                 <MenuItem value="list">Random from list</MenuItem>
+                <MenuItem value="ref">Reference previous order</MenuItem>
                 <MenuItem value="advanced">Advanced</MenuItem>
               </TextField>
             </Box>
@@ -435,6 +482,93 @@ export default function RulesManager({
                   placeholder={listType === "choice" ? "A, B, C" : "A:3, B:1"}
                 />
               </Box>
+            )}
+
+            {mechanism === "ref" && (
+              <Stack spacing={2}>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gap: 2,
+                    gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+                  }}
+                >
+                  <TextField
+                    label="Referenced field"
+                    value={refField}
+                    onChange={(event) => setRefField(event.target.value)}
+                    size="small"
+                    helperText="e.g. ClOrdID"
+                  />
+                  <TextField
+                    select
+                    label="Reference template"
+                    value={refTemplate}
+                    onChange={(event) => setRefTemplate(event.target.value)}
+                    size="small"
+                    helperText="Which prior message supplies the id"
+                  >
+                    <MenuItem value="">Any template with the field</MenuItem>
+                    {templates.map((template) => (
+                      <MenuItem key={template.id} value={template.id}>
+                        {template.name}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    select
+                    label="Source"
+                    value={refMode}
+                    onChange={(event) => setRefMode(event.target.value as "previous" | "random")}
+                    size="small"
+                  >
+                    <MenuItem value="previous">Previous order</MenuItem>
+                    <MenuItem value="random">Random prior order</MenuItem>
+                  </TextField>
+                </Box>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gap: 2,
+                    gridTemplateColumns: { xs: "1fr", sm: "repeat(4, 1fr)" },
+                  }}
+                >
+                  <TextField
+                    label="Max lookback"
+                    type="number"
+                    value={refLookback}
+                    onChange={(event) => setRefLookback(event.target.value)}
+                    size="small"
+                    inputProps={{ min: 1, step: 1 }}
+                  />
+                  <TextField
+                    label="Fallback prefix"
+                    value={refPrefix}
+                    onChange={(event) => setRefPrefix(event.target.value)}
+                    size="small"
+                    helperText="Used for previews"
+                  />
+                  <TextField
+                    label="Fallback start"
+                    type="number"
+                    value={refStart}
+                    onChange={(event) => setRefStart(event.target.value)}
+                    size="small"
+                  />
+                  <TextField
+                    label="Fallback step"
+                    type="number"
+                    value={refStep}
+                    onChange={(event) => setRefStep(event.target.value)}
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="caption" color="text.secondary">
+                  Fills a field (for example OrigClOrdID / tag 41) with a previously generated
+                  ClOrdID from the same shard. Fallback values are used when previewing a
+                  template in isolation.
+                </Typography>
+              </Stack>
             )}
 
             {mechanism === "advanced" && (

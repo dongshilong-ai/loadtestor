@@ -153,6 +153,7 @@ export default function TemplatesSection({
           <TemplateDetail
             key={selected.id}
             template={selected}
+            templates={templates}
             notify={notify}
             onSaved={load}
             onDeleted={() => {

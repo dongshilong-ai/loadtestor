@@ -34,11 +34,13 @@ const EMPTY_SAMPLE: SampleState = { open: false, title: "", text: "", isError: f
 
 export default function TemplateDetail({
   template,
+  templates,
   onSaved,
   onDeleted,
   notify,
 }: {
   template: Template;
+  templates: Template[];
   onSaved: () => Promise<void>;
   onDeleted: () => void;
   notify: NotifyFn;
@@ -171,7 +173,7 @@ export default function TemplateDetail({
 
       <Divider sx={{ my: 3 }} />
 
-      <RulesManager templateId={template.id} notify={notify} />
+      <RulesManager templateId={template.id} templates={templates} notify={notify} />
 
       <Dialog
         open={sample.open}

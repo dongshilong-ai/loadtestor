@@ -21,6 +21,8 @@ export function mechanismLabel(rule: Rule): string {
       return "Random from list";
     case "weighted":
       return "Weighted list";
+    case "ref":
+      return "Reference previous order";
     case "normal":
       return "Normal";
     case "lookup":
@@ -58,6 +60,11 @@ export function ruleSummary(rule: Rule): string {
       return `${p.instrument ?? "?"}.${p.field ?? "?"}`;
     case "timestamp":
       return typeof p.format === "string" && p.format ? p.format : "now (RFC3339)";
+    case "ref": {
+      const mode = p.mode === "random" ? "random prior" : "previous";
+      const scope = p.template_id ? " (template-scoped)" : "";
+      return `${p.ref_field ?? "ClOrdID"} · ${mode}${scope} · lookback ${p.max_lookback ?? 1000}`;
+    }
     default:
       return JSON.stringify(p);
   }
