@@ -1,0 +1,6 @@
+/bin
+*.pcap
+/tmp
+.worktrees/
+*.test
+coverage.out
