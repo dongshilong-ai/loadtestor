@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"example.com/loadtest/internal/store"
@@ -29,6 +30,9 @@ type fakeStore struct {
 	catalogs    map[string]map[string]any
 	runs        map[string]store.RunRecord
 	shards      map[string][]store.ShardRecord
+	sliceMu     sync.Mutex
+	slices      map[string][]store.SliceRecord
+	sliceSeq    int64
 	stats       map[string]store.RunStats
 	protoStats  map[string]map[string]store.ProtocolStats
 	events      map[string][]store.EventRecord
@@ -42,6 +46,7 @@ func newFakeStore() *fakeStore {
 		mixes:      map[string]store.MixRecord{},
 		runs:       map[string]store.RunRecord{},
 		shards:     map[string][]store.ShardRecord{},
+		slices:     map[string][]store.SliceRecord{},
 		stats:      map[string]store.RunStats{},
 		protoStats: map[string]map[string]store.ProtocolStats{},
 		events:     map[string][]store.EventRecord{},

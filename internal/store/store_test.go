@@ -91,6 +91,7 @@ func TestRunRoundTrip(t *testing.T) {
 		ID:          randomUUID(t),
 		Name:        "run",
 		MixID:       "",
+		Username:    "alice",
 		TargetRate:  12.5,
 		DurationSec: 60,
 		WorkerCount: 3,

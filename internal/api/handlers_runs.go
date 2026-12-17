@@ -44,6 +44,7 @@ type createRunRequest struct {
 	Name           string   `json:"name"`
 	PlanID         string   `json:"plan_id"`
 	MixID          string   `json:"mix_id"`
+	Username       string   `json:"username"`
 	TargetMessages int64    `json:"target_messages"`
 	TargetRate     float64  `json:"target_rate"`
 	DurationSec    int      `json:"duration_sec"`
@@ -304,6 +305,10 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		planID = req.MixID
 	}
 	req.MixID = planID
+	username := req.Username
+	if username == "" {
+		username = "loadtest"
+	}
 
 	ctx := r.Context()
 	var rate float64
@@ -373,6 +378,7 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		ID:             id,
 		Name:           req.Name,
 		MixID:          planID,
+		Username:       username,
 		TargetRate:     rate,
 		TargetMessages: total,
 		DurationSec:    duration,
@@ -400,6 +406,28 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := h.store.InsertShards(ctx, shardRecs); err != nil {
+		h.storeError(w, err)
+		return
+	}
+
+	sliceRecs := make([]store.SliceRecord, len(shards))
+	for i, s := range shards {
+		endpoint := ""
+		if len(rec.Endpoints) > 0 {
+			endpoint = rec.Endpoints[i%len(rec.Endpoints)]
+		}
+		sliceRecs[i] = store.SliceRecord{
+			RunID:        rec.ID,
+			PlanID:       rec.MixID,
+			Username:     rec.Username,
+			Endpoint:     endpoint,
+			MessageStart: s.StartIndex,
+			MessageCount: s.Count,
+			Rate:         s.Rate,
+			Status:       string(model.StatePending),
+		}
+	}
+	if err := h.store.CreateSlices(ctx, sliceRecs); err != nil {
 		h.storeError(w, err)
 		return
 	}

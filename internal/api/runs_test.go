@@ -98,6 +98,81 @@ func (f *fakeStore) ListRuns(context.Context) ([]store.RunRecord, error) {
 	return out, nil
 }
 
+func (f *fakeStore) CreateSlices(_ context.Context, slices []store.SliceRecord) error {
+	f.sliceMu.Lock()
+	defer f.sliceMu.Unlock()
+	for _, s := range slices {
+		f.sliceSeq++
+		s.ID = f.sliceSeq
+		if s.Status == "" {
+			s.Status = "PENDING"
+		}
+		f.slices[s.RunID] = append(f.slices[s.RunID], s)
+	}
+	return nil
+}
+
+func (f *fakeStore) ClaimSlice(_ context.Context, runID, workerID string) (store.SliceRecord, bool, error) {
+	f.sliceMu.Lock()
+	defer f.sliceMu.Unlock()
+	list := f.slices[runID]
+	for i := range list {
+		if list[i].Status == "PENDING" {
+			now := time.Now().UTC()
+			list[i].Status = "CLAIMED"
+			list[i].ClaimedBy = workerID
+			list[i].ClaimedAt = &now
+			list[i].Attempts++
+			f.slices[runID] = list
+			return list[i], true, nil
+		}
+	}
+	return store.SliceRecord{}, false, nil
+}
+
+func (f *fakeStore) CompleteSlice(_ context.Context, runID string, sliceID int64, status string) error {
+	if status != "DONE" && status != "FAILED" {
+		return errors.New("invalid slice status")
+	}
+	f.sliceMu.Lock()
+	defer f.sliceMu.Unlock()
+	list := f.slices[runID]
+	for i := range list {
+		if list[i].ID == sliceID {
+			now := time.Now().UTC()
+			list[i].Status = status
+			list[i].CompletedAt = &now
+			f.slices[runID] = list
+			return nil
+		}
+	}
+	return store.ErrNotFound
+}
+
+func (f *fakeStore) SliceStatus(_ context.Context, runID string) (store.SliceStatus, error) {
+	f.sliceMu.Lock()
+	defer f.sliceMu.Unlock()
+	var status store.SliceStatus
+	for _, s := range f.slices[runID] {
+		status.Total++
+		switch s.Status {
+		case "PENDING":
+			status.Pending++
+		case "CLAIMED":
+			status.Claimed++
+		case "DONE":
+			status.Done++
+		case "FAILED":
+			status.Failed++
+		}
+	}
+	status.Processed = status.Done + status.Failed
+	if status.Total > 0 {
+		status.Percent = 100 * float64(status.Processed) / float64(status.Total)
+	}
+	return status, nil
+}
+
 type fakeRunService struct {
 	started  []model.Run
 	stopped  []model.Run

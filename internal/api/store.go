@@ -36,6 +36,11 @@ type Store interface {
 	InsertShards(ctx context.Context, shards []store.ShardRecord) error
 	ListShards(ctx context.Context, runID string) ([]store.ShardRecord, error)
 
+	CreateSlices(ctx context.Context, slices []store.SliceRecord) error
+	ClaimSlice(ctx context.Context, runID, workerID string) (store.SliceRecord, bool, error)
+	CompleteSlice(ctx context.Context, runID string, sliceID int64, status string) error
+	SliceStatus(ctx context.Context, runID string) (store.SliceStatus, error)
+
 	UpsertRunStats(ctx context.Context, s store.RunStats) error
 	GetRunStats(ctx context.Context, runID string) (store.RunStats, error)
 	UpsertProtocolStats(ctx context.Context, s store.ProtocolStats) error
