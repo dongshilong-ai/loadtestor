@@ -21,6 +21,12 @@ func TestValidateFIXValid(t *testing.T) {
 	}
 }
 
+func TestValidateFIXAllowsSingleTrailingSOH(t *testing.T) {
+	if err := Validate("fix", "35=D\x0111=O1\x01"); err != nil {
+		t.Fatalf("Validate(fix, single trailing SOH) = %v, want nil", err)
+	}
+}
+
 func TestValidateLMEValid(t *testing.T) {
 	messages := []string{
 		"01020A",
@@ -44,6 +50,9 @@ func TestValidateErrors(t *testing.T) {
 	}{
 		{"fix empty", "fix", "", "empty"},
 		{"fix missing MsgType", "fix", "11=O1\x0155=ALI", "MsgType"},
+		{"fix leading empty field", "fix", "\x0135=D", "empty field"},
+		{"fix interior empty field", "fix", "35=D\x01\x0111=O1", "empty field"},
+		{"fix multiple trailing empty fields", "fix", "35=D\x01\x01\x01", "empty field"},
 		{"fix malformed field", "fix", "35=D\x01BAD", "missing '='"},
 		{"fix non-numeric tag", "fix", "35=D\x01X1=O1", "invalid tag"},
 		{"fix zero tag", "fix", "35=D\x010=O1", "invalid tag"},

@@ -22,9 +22,9 @@ func validateFIX(message string) error {
 	}
 
 	hasMsgType := false
-	for _, field := range fields {
+	for i, field := range fields {
 		if field == "" {
-			continue
+			return fmt.Errorf("fix: empty field at position %d", i+1)
 		}
 
 		tagText, value, ok := strings.Cut(field, "=")
