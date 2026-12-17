@@ -44,6 +44,16 @@ spec:
               value: loadtest-captures
             - name: CAPTURE_DIR
               value: /captures
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
           readinessProbe:
             httpGet:
               path: /healthz

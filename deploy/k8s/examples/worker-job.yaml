@@ -47,6 +47,13 @@ spec:
               mountPath: /captures
             - name: shards
               mountPath: /config
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
         - name: capture
           image: REPLACE_CAPTURE_IMAGE
           command: ["/capture.sh"]
@@ -63,6 +70,13 @@ spec:
           volumeMounts:
             - name: captures
               mountPath: /captures
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
       volumes:
         - name: captures
           persistentVolumeClaim:

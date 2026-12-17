@@ -1,0 +1,14 @@
+# Example ConfigMap mounted at /config by the worker Job. The coordinator
+# renders the real shards.json per run; this small sample exists only so the
+# example worker Job's ConfigMap mount resolves during manual testing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shards
+  namespace: loadtest
+data:
+  shards.json: |
+    [
+      {"index": 0, "endpoint": "10.0.0.1:9876", "count": 500},
+      {"index": 1, "endpoint": "10.0.0.2:9876", "count": 500}
+    ]
