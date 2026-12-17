@@ -339,6 +339,7 @@ func TestTemplateNotFound(t *testing.T) {
 
 func TestRuleCreateList(t *testing.T) {
 	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "t", Protocol: "fix", Body: "35=D"}
 	h := NewRouter(fs)
 
 	rec := do(t, h, http.MethodPost, "/api/v1/rules",
@@ -364,6 +365,25 @@ func TestRuleCreateList(t *testing.T) {
 	rec = do(t, h, http.MethodDelete, "/api/v1/rules/"+ruleID, "")
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRuleMissingTemplate(t *testing.T) {
+	h := NewRouter(newFakeStore())
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/v1/rules",
+			`{"template_id":"` + missingID + `","field":"F","type":"seq","params":{}}`},
+		{http.MethodPut, "/api/v1/rules/" + ruleID,
+			`{"template_id":"` + missingID + `","field":"F","type":"seq","params":{}}`},
+	} {
+		rec := do(t, h, tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s status = %d, body %s", tc.method, tc.path, rec.Code, rec.Body)
+		}
 	}
 }
 

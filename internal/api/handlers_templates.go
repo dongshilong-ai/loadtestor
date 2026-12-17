@@ -191,6 +191,21 @@ func (h *handlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// templateExists verifies the referenced template exists, writing a 404 when it
+// does not. The second return value reports whether the handler may continue.
+func (h *handlers) templateExists(w http.ResponseWriter, r *http.Request, templateID string) bool {
+	_, err := h.store.GetTemplate(r.Context(), templateID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "template not found")
+			return false
+		}
+		h.storeError(w, err)
+		return false
+	}
+	return true
+}
+
 func (h *handlers) createRule(w http.ResponseWriter, r *http.Request) {
 	var rule store.RuleRecord
 	if !decodeJSON(w, r, &rule) {
@@ -201,6 +216,9 @@ func (h *handlers) createRule(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := validateRule(rule); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if !h.templateExists(w, r, rule.TemplateID) {
 		return
 	}
 	if err := h.store.CreateRule(r.Context(), rule); err != nil {
@@ -235,6 +253,9 @@ func (h *handlers) updateRule(w http.ResponseWriter, r *http.Request) {
 	rule.ID = id
 	if msg := validateRule(rule); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if !h.templateExists(w, r, rule.TemplateID) {
 		return
 	}
 	if err := h.store.UpdateRule(r.Context(), rule); err != nil {
