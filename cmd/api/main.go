@@ -6,6 +6,10 @@ import (
 	"net/http"
 	"os"
 
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
 	"example.com/loadtest/internal/api"
 	"example.com/loadtest/internal/config"
 	"example.com/loadtest/internal/coordinator"
@@ -17,6 +21,31 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// newOrchestrator builds the configured JobOrchestrator. A requested Kubernetes
+// orchestrator that cannot be initialized falls back to the no-op one so the
+// API still boots.
+func newOrchestrator() coordinator.JobOrchestrator {
+	if envOr("ORCHESTRATOR", "noop") != "k8s" {
+		return coordinator.NoopOrchestrator{}
+	}
+
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		cfg, err = clientcmd.BuildConfigFromFlags("", os.Getenv("KUBECONFIG"))
+	}
+	if err != nil {
+		log.Printf("k8s orchestrator config: %v; falling back to noop", err)
+		return coordinator.NoopOrchestrator{}
+	}
+
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		log.Printf("k8s orchestrator client: %v; falling back to noop", err)
+		return coordinator.NoopOrchestrator{}
+	}
+	return coordinator.NewK8sOrchestrator(client)
 }
 
 func main() {
@@ -39,7 +68,7 @@ func main() {
 		workerImage = "loadtest/worker:dev"
 	}
 	coord := &coordinator.Coordinator{
-		Ork: coordinator.NoopOrchestrator{},
+		Ork: newOrchestrator(),
 		Options: coordinator.Options{
 			Namespace:    envOr("POD_NAMESPACE", "loadtest"),
 			WorkerImage:  workerImage,
