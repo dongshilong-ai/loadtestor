@@ -84,6 +84,7 @@ function PercentileRow({
 }
 
 export default function RunResults({ stats }: { stats: RunStats | null }) {
+  const scale = stats ? (stats.p99_ms > 0 ? stats.p99_ms : stats.max_ms) : 0;
   return (
     <Paper
       elevation={2}
@@ -142,10 +143,10 @@ export default function RunResults({ stats }: { stats: RunStats | null }) {
               Percentiles
             </Typography>
             <Stack spacing={1.25} sx={{ mt: 1 }}>
-              <PercentileRow label="P50" value={stats.p50_ms} max={stats.max_ms} color="#2563eb" />
-              <PercentileRow label="P80" value={stats.p80_ms} max={stats.max_ms} color="#0891b2" />
-              <PercentileRow label="P90" value={stats.p90_ms} max={stats.max_ms} color="#f59e0b" />
-              <PercentileRow label="P99" value={stats.p99_ms} max={stats.max_ms} color="#ef4444" />
+              <PercentileRow label="P50" value={stats.p50_ms} max={scale} color="#2563eb" />
+              <PercentileRow label="P80" value={stats.p80_ms} max={scale} color="#0891b2" />
+              <PercentileRow label="P90" value={stats.p90_ms} max={scale} color="#f59e0b" />
+              <PercentileRow label="P99" value={stats.p99_ms} max={scale} color="#ef4444" />
             </Stack>
           </>
         )}
