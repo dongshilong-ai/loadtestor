@@ -1,7 +1,9 @@
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
-export function formatBytes(n: number): string {
-  if (!n) return "0 B";
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n === 0) {
+    return "0 B";
+  }
   let value = Math.abs(n);
   let unit = 0;
   while (value >= 1024 && unit < UNITS.length - 1) {
@@ -10,6 +12,16 @@ export function formatBytes(n: number): string {
   }
   const sign = n < 0 ? "-" : "";
   return `${sign}${value.toFixed(2)} ${UNITS[unit]}`;
+}
+
+export function formatMessageSize(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n <= 0) {
+    return "0 B";
+  }
+  if (n < 1024) {
+    return `${Number.isInteger(n) ? n.toString() : n.toFixed(1)} B`;
+  }
+  return formatBytes(n);
 }
 
 export function formatNum(n: number): string {

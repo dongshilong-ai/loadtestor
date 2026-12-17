@@ -26,6 +26,7 @@ import type {
 import { errorMessage, useNotifier } from "../notify";
 import {
   formatBytes,
+  formatMessageSize,
   formatNum,
   formatTime,
   parseEndpoints,
@@ -155,7 +156,10 @@ export default function RunsTab() {
         setStatus(nextStatus);
         nextState = nextStatus.state;
       } catch (err) {
-        if (!cancelled) notify(errorMessage(err), "error");
+        if (!cancelled) {
+          notify(errorMessage(err), "error");
+          timer = window.setTimeout(tick, POLL_MS);
+        }
         return;
       }
       try {
@@ -331,7 +335,7 @@ export default function RunsTab() {
               <SummaryCard label="Total messages" value={formatNum(plan.total)} />
               <SummaryCard
                 label="Avg message size"
-                value={`${plan.avg_message_bytes.toFixed(1)} B`}
+                value={formatMessageSize(plan.avg_message_bytes)}
               />
               <SummaryCard
                 label="Payload volume"
@@ -491,6 +495,7 @@ export default function RunsTab() {
               <TableCell>Duration</TableCell>
               <TableCell>Workers</TableCell>
               <TableCell>Seed</TableCell>
+              <TableCell align="right">Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -500,6 +505,14 @@ export default function RunsTab() {
                 hover
                 selected={run.id === selectedId}
                 onClick={() => setSelectedId(run.id)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedId(run.id);
+                  }
+                }}
+                tabIndex={0}
                 sx={{ cursor: "pointer" }}
               >
                 <TableCell sx={{ fontFamily: "monospace" }}>{shortId(run.id)}</TableCell>
@@ -511,11 +524,22 @@ export default function RunsTab() {
                 <TableCell>{run.duration_sec}</TableCell>
                 <TableCell>{run.worker_count}</TableCell>
                 <TableCell>{run.seed}</TableCell>
+                <TableCell align="right">
+                  <Button
+                    size="small"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedId(run.id);
+                    }}
+                  >
+                    View
+                  </Button>
+                </TableCell>
               </TableRow>
             ))}
             {!loadingRuns && runs.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7}>
+                <TableCell colSpan={8}>
                   <Typography color="text.secondary">No runs yet.</Typography>
                 </TableCell>
               </TableRow>

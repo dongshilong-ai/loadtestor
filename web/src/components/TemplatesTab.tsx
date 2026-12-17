@@ -35,6 +35,24 @@ interface SampleState {
 
 const EMPTY_SAMPLE: SampleState = { open: false, title: "", text: "", isError: false };
 
+interface EditState {
+  open: boolean;
+  id: string;
+  name: string;
+  protocol: string;
+  body: string;
+  saving: boolean;
+}
+
+const EMPTY_EDIT: EditState = {
+  open: false,
+  id: "",
+  name: "",
+  protocol: "fix",
+  body: "",
+  saving: false,
+};
+
 export default function TemplatesTab() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +61,7 @@ export default function TemplatesTab() {
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [sample, setSample] = useState<SampleState>(EMPTY_SAMPLE);
+  const [edit, setEdit] = useState<EditState>(EMPTY_EDIT);
   const { notify, node } = useNotifier();
 
   const load = async () => {
@@ -75,6 +94,35 @@ export default function TemplatesTab() {
       notify(errorMessage(err), "error");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openEdit = (template: Template) => {
+    setEdit({
+      open: true,
+      id: template.id,
+      name: template.name,
+      protocol: template.protocol,
+      body: template.body,
+      saving: false,
+    });
+  };
+
+  const saveEdit = async (event: FormEvent) => {
+    event.preventDefault();
+    setEdit((current) => ({ ...current, saving: true }));
+    try {
+      await api.updateTemplate(edit.id, {
+        name: edit.name.trim(),
+        protocol: edit.protocol,
+        body: edit.body,
+      });
+      setEdit(EMPTY_EDIT);
+      notify("Template updated");
+      await load();
+    } catch (err) {
+      setEdit((current) => ({ ...current, saving: false }));
+      notify(errorMessage(err), "error");
     }
   };
 
@@ -147,6 +195,9 @@ export default function TemplatesTab() {
                   </Box>
                 </TableCell>
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                  <Button size="small" onClick={() => openEdit(template)}>
+                    Edit
+                  </Button>
                   <Button size="small" onClick={() => void validate(template)}>
                     Validate
                   </Button>
@@ -219,6 +270,66 @@ export default function TemplatesTab() {
           </Stack>
         </Box>
       </Paper>
+
+      <Dialog
+        open={edit.open}
+        onClose={() => setEdit(EMPTY_EDIT)}
+        maxWidth="md"
+        fullWidth
+      >
+        <Box component="form" onSubmit={saveEdit}>
+          <DialogTitle>Edit template</DialogTitle>
+          <DialogContent>
+            <Stack spacing={2} sx={{ mt: 1 }}>
+              <TextField
+                label="Name"
+                value={edit.name}
+                onChange={(event) =>
+                  setEdit((current) => ({ ...current, name: event.target.value }))
+                }
+                required
+                fullWidth
+                size="small"
+              />
+              <TextField
+                select
+                label="Protocol"
+                value={edit.protocol}
+                onChange={(event) =>
+                  setEdit((current) => ({ ...current, protocol: event.target.value }))
+                }
+                fullWidth
+                size="small"
+              >
+                {PROTOCOLS.map((value) => (
+                  <MenuItem key={value} value={value}>
+                    {value}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                label="Body"
+                value={edit.body}
+                onChange={(event) =>
+                  setEdit((current) => ({ ...current, body: event.target.value }))
+                }
+                required
+                fullWidth
+                multiline
+                minRows={6}
+                InputProps={{ sx: { fontFamily: "monospace" } }}
+                helperText='FIX fields are separated by SOH (shown as "|" here).'
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setEdit(EMPTY_EDIT)}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={edit.saving}>
+              {edit.saving ? "Saving..." : "Save"}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
 
       <Dialog
         open={sample.open}

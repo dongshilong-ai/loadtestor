@@ -57,6 +57,8 @@ export const api = {
   listTemplates: () => request<Template[]>("GET", "/api/v1/templates"),
   createTemplate: (input: TemplateInput) =>
     request<Template>("POST", "/api/v1/templates", input),
+  updateTemplate: (id: string, input: TemplateInput) =>
+    request<Template>("PUT", `/api/v1/templates/${id}`, input),
   deleteTemplate: (id: string) =>
     request<void>("DELETE", `/api/v1/templates/${id}`),
   validateTemplate: (id: string) =>
