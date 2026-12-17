@@ -1,6 +1,6 @@
 import { useState } from "react";
 import BarChartIcon from "@mui/icons-material/BarChart";
-import { Box, Chip, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
+import { Box, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import type { RunStats } from "../types";
 import { formatMs, formatNum } from "../format";
 
@@ -124,24 +124,42 @@ export default function RunResults({
         <Typography variant="subtitle1" fontWeight={700} sx={{ mr: "auto" }}>
           Turnaround results
         </Typography>
-        <Tabs
+        <ToggleButtonGroup
+          exclusive
+          size="small"
           value={active}
-          onChange={(_event, value: Protocol) => setSelected(value)}
+          onChange={(_event, value: Protocol | null) => {
+            if (value) setSelected(value);
+          }}
           aria-label="Turnaround protocol"
           sx={{
-            minHeight: 36,
-            "& .MuiTab-root": {
-              minHeight: 36,
-              py: 0.5,
-              px: 2,
+            bgcolor: "background.paper",
+            borderRadius: 2,
+            boxShadow: 1,
+            "& .MuiToggleButton-root": {
+              px: 2.5,
+              py: 0.75,
+              border: 0,
+              borderRadius: 1.5,
               fontWeight: 700,
+              fontSize: 14,
+              textTransform: "none",
+              color: "text.secondary",
+              "&.Mui-selected": {
+                color: "#fff",
+                background: "linear-gradient(135deg, #2563eb, #7c3aed)",
+                "&:hover": { background: "linear-gradient(135deg, #1d4ed8, #6d28d9)" },
+              },
             },
           }}
         >
-          <Tab value="FIX" label={`FIX${fixStats ? ` (${formatNum(fixStats.messages)})` : ""}`} />
-          <Tab value="BIN" label={`BIN${binStats ? ` (${formatNum(binStats.messages)})` : ""}`} />
-        </Tabs>
-        {stats && <Chip size="small" label={`${formatNum(stats.messages)} messages`} />}
+          <ToggleButton value="FIX">
+            FIX{fixStats ? ` · ${formatNum(fixStats.messages)}` : ""}
+          </ToggleButton>
+          <ToggleButton value="BIN">
+            BIN{binStats ? ` · ${formatNum(binStats.messages)}` : ""}
+          </ToggleButton>
+        </ToggleButtonGroup>
       </Box>
 
       <Box sx={{ p: 3 }}>
