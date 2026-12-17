@@ -59,6 +59,24 @@ func (f *fakeStore) GetRunStats(_ context.Context, runID string) (store.RunStats
 	return s, nil
 }
 
+func (f *fakeStore) UpsertProtocolStats(_ context.Context, s store.ProtocolStats) error {
+	byProto, ok := f.protoStats[s.RunID]
+	if !ok {
+		byProto = map[string]store.ProtocolStats{}
+		f.protoStats[s.RunID] = byProto
+	}
+	byProto[s.Protocol] = s
+	return nil
+}
+
+func (f *fakeStore) ListProtocolStats(_ context.Context, runID string) ([]store.ProtocolStats, error) {
+	out := []store.ProtocolStats{}
+	for _, s := range f.protoStats[runID] {
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 func (f *fakeStore) InsertShards(_ context.Context, shards []store.ShardRecord) error {
 	for _, s := range shards {
 		f.shards[s.RunID] = append(f.shards[s.RunID], s)

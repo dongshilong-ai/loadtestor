@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"strings"
 
 	"example.com/loadtest/internal/generate"
 	"example.com/loadtest/internal/model"
@@ -64,6 +65,24 @@ type statusShard struct {
 	Count      int64   `json:"count"`
 	Rate       float64 `json:"rate"`
 	State      string  `json:"state"`
+}
+
+type runStatsRequest struct {
+	Protocol string `json:"protocol"`
+	store.RunStats
+}
+
+// normalizeProtocol maps a client supplied protocol label to the canonical
+// FIX or BIN key used by run_protocol_stats.
+func normalizeProtocol(raw string) (string, bool) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "FIX":
+		return "FIX", true
+	case "LME", "BIN":
+		return "BIN", true
+	default:
+		return "", false
+	}
 }
 
 type runStatusResponse struct {
@@ -447,17 +466,25 @@ func (h *handlers) getRun(w http.ResponseWriter, r *http.Request) {
 		h.storeError(w, err)
 		return
 	}
-	var stats *store.RunStats
-	if s, err := h.store.GetRunStats(ctx, id); err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			h.storeError(w, err)
-			return
+	statsByProtocol := map[string]*store.ProtocolStats{"FIX": nil, "BIN": nil}
+	protocolStats, err := h.store.ListProtocolStats(ctx, id)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	for i := range protocolStats {
+		s := protocolStats[i]
+		if _, ok := statsByProtocol[s.Protocol]; ok {
+			statsByProtocol[s.Protocol] = &s
 		}
-	} else {
-		stats = &s
 	}
 	view := runView{RunRecord: rec, PlanName: planName}
-	writeJSON(w, http.StatusOK, map[string]any{"run": view, "shards": shards, "stats": stats})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"run":               view,
+		"shards":            shards,
+		"stats":             statsByProtocol["FIX"],
+		"stats_by_protocol": statsByProtocol,
+	})
 }
 
 func (h *handlers) getRunStatus(w http.ResponseWriter, r *http.Request) {
@@ -512,12 +539,28 @@ func (h *handlers) createRunStats(w http.ResponseWriter, r *http.Request) {
 		h.storeError(w, err)
 		return
 	}
-	var stats store.RunStats
-	if !decodeJSON(w, r, &stats) {
+	var req runStatsRequest
+	if !decodeJSON(w, r, &req) {
 		return
 	}
-	stats.RunID = id
-	if err := h.store.UpsertRunStats(ctx, stats); err != nil {
+	protocol, ok := normalizeProtocol(req.Protocol)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "protocol must be FIX or BIN")
+		return
+	}
+	stats := store.ProtocolStats{
+		RunID:    id,
+		Protocol: protocol,
+		Messages: req.Messages,
+		MeanMS:   req.MeanMS,
+		MinMS:    req.MinMS,
+		MaxMS:    req.MaxMS,
+		P50MS:    req.P50MS,
+		P80MS:    req.P80MS,
+		P90MS:    req.P90MS,
+		P99MS:    req.P99MS,
+	}
+	if err := h.store.UpsertProtocolStats(ctx, stats); err != nil {
 		h.storeError(w, err)
 		return
 	}

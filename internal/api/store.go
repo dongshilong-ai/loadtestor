@@ -38,6 +38,8 @@ type Store interface {
 
 	UpsertRunStats(ctx context.Context, s store.RunStats) error
 	GetRunStats(ctx context.Context, runID string) (store.RunStats, error)
+	UpsertProtocolStats(ctx context.Context, s store.ProtocolStats) error
+	ListProtocolStats(ctx context.Context, runID string) ([]store.ProtocolStats, error)
 
 	AddEvent(ctx context.Context, e store.EventRecord) error
 	ListEvents(ctx context.Context, runID string, limit int) ([]store.EventRecord, error)

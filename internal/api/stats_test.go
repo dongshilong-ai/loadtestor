@@ -9,13 +9,14 @@ import (
 )
 
 type runDetailResp struct {
-	Run    planRunViewResp     `json:"run"`
-	Shards []store.ShardRecord `json:"shards"`
-	Stats  *store.RunStats     `json:"stats"`
+	Run             planRunViewResp                 `json:"run"`
+	Shards          []store.ShardRecord             `json:"shards"`
+	Stats           *store.ProtocolStats            `json:"stats"`
+	StatsByProtocol map[string]*store.ProtocolStats `json:"stats_by_protocol"`
 }
 
 type statsResp struct {
-	Stats store.RunStats `json:"stats"`
+	Stats store.ProtocolStats `json:"stats"`
 }
 
 func TestCreateRunByTargetMessages(t *testing.T) {
@@ -143,8 +144,125 @@ func TestGetRunStatsAbsent(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	if detail := decode[runDetailResp](t, rec); detail.Stats != nil {
+	detail := decode[runDetailResp](t, rec)
+	if detail.Stats != nil {
 		t.Fatalf("stats = %+v, want null", detail.Stats)
+	}
+	for _, proto := range []string{"FIX", "BIN"} {
+		v, ok := detail.StatsByProtocol[proto]
+		if !ok {
+			t.Fatalf("stats_by_protocol missing key %q: %+v", proto, detail.StatsByProtocol)
+		}
+		if v != nil {
+			t.Fatalf("stats_by_protocol[%q] = %+v, want null", proto, v)
+		}
+	}
+}
+
+func TestRunProtocolStatsPostAndGet(t *testing.T) {
+	fs := newFakeStore()
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "PlanX", RatePerWorker: 500}
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+	created := createRun(t, h, validRunBody())
+	id := created.Run.ID
+
+	fixBody := `{"protocol":"FIX","messages":100,"mean_ms":1.5,"min_ms":1,"max_ms":2,` +
+		`"p50_ms":1.1,"p80_ms":1.2,"p90_ms":1.3,"p99_ms":1.4}`
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/"+id+"/stats", fixBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("FIX stats post status = %d, body %s", rec.Code, rec.Body)
+	}
+	if posted := decode[statsResp](t, rec); posted.Stats.Protocol != "FIX" || posted.Stats.Messages != 100 {
+		t.Fatalf("FIX posted stats = %+v", posted.Stats)
+	}
+
+	binBody := `{"protocol":"BIN","messages":200,"mean_ms":2.5,"min_ms":2,"max_ms":3,` +
+		`"p50_ms":2.1,"p80_ms":2.2,"p90_ms":2.3,"p99_ms":2.4}`
+	rec = do(t, h, http.MethodPost, "/api/v1/runs/"+id+"/stats", binBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("BIN stats post status = %d, body %s", rec.Code, rec.Body)
+	}
+	if posted := decode[statsResp](t, rec); posted.Stats.Protocol != "BIN" || posted.Stats.Messages != 200 {
+		t.Fatalf("BIN posted stats = %+v", posted.Stats)
+	}
+
+	rec = do(t, h, http.MethodGet, "/api/v1/runs/"+id, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, body %s", rec.Code, rec.Body)
+	}
+	detail := decode[runDetailResp](t, rec)
+	if detail.Run.PlanName != "PlanX" {
+		t.Errorf("plan_name = %q, want PlanX", detail.Run.PlanName)
+	}
+
+	fix := detail.StatsByProtocol["FIX"]
+	if fix == nil {
+		t.Fatal("stats_by_protocol.FIX missing")
+	}
+	if fix.Protocol != "FIX" || fix.Messages != 100 || fix.MeanMS != 1.5 || fix.P99MS != 1.4 {
+		t.Errorf("FIX stats = %+v", fix)
+	}
+	bin := detail.StatsByProtocol["BIN"]
+	if bin == nil {
+		t.Fatal("stats_by_protocol.BIN missing")
+	}
+	if bin.Protocol != "BIN" || bin.Messages != 200 || bin.MeanMS != 2.5 || bin.P99MS != 2.4 {
+		t.Errorf("BIN stats = %+v", bin)
+	}
+	if detail.Stats == nil {
+		t.Fatal("legacy stats missing")
+	}
+	if detail.Stats.Protocol != "FIX" || detail.Stats.Messages != 100 {
+		t.Errorf("legacy stats = %+v, want FIX", detail.Stats)
+	}
+}
+
+func TestRunProtocolStatsNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"lowercase fix", `{"protocol":"fix","messages":1}`, "FIX"},
+		{"lme maps to bin", `{"protocol":"lme","messages":1}`, "BIN"},
+		{"whitespace and case", `{"protocol":"  LME  ","messages":1}`, "BIN"},
+		{"bin", `{"protocol":"bin","messages":1}`, "BIN"},
+		{"default fix", `{"messages":1}`, "FIX"},
+		{"empty fix", `{"protocol":"","messages":1}`, "FIX"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newFakeStore()
+			h := NewRouterWithRuns(fs, &fakeRunService{})
+			created := createRun(t, h, validRunBody())
+			rec := do(t, h, http.MethodPost, "/api/v1/runs/"+created.Run.ID+"/stats", tc.body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+			}
+			posted := decode[statsResp](t, rec)
+			if posted.Stats.Protocol != tc.want {
+				t.Fatalf("protocol = %q, want %q", posted.Stats.Protocol, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunProtocolStatsInvalidProtocol(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+	created := createRun(t, h, validRunBody())
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/"+created.Run.ID+"/stats",
+		`{"protocol":"xml","messages":1}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRunProtocolStatsMissingRun(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), &fakeRunService{})
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/"+missingID+"/stats",
+		`{"protocol":"FIX","messages":1}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
 }
 

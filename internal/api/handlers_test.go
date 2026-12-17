@@ -30,19 +30,21 @@ type fakeStore struct {
 	runs        map[string]store.RunRecord
 	shards      map[string][]store.ShardRecord
 	stats       map[string]store.RunStats
+	protoStats  map[string]map[string]store.ProtocolStats
 	events      map[string][]store.EventRecord
 	eventSeq    int64
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		templates: map[string]store.TemplateRecord{},
-		rules:     map[string]store.RuleRecord{},
-		mixes:     map[string]store.MixRecord{},
-		runs:      map[string]store.RunRecord{},
-		shards:    map[string][]store.ShardRecord{},
-		stats:     map[string]store.RunStats{},
-		events:    map[string][]store.EventRecord{},
+		templates:  map[string]store.TemplateRecord{},
+		rules:      map[string]store.RuleRecord{},
+		mixes:      map[string]store.MixRecord{},
+		runs:       map[string]store.RunRecord{},
+		shards:     map[string][]store.ShardRecord{},
+		stats:      map[string]store.RunStats{},
+		protoStats: map[string]map[string]store.ProtocolStats{},
+		events:     map[string][]store.EventRecord{},
 	}
 }
 
