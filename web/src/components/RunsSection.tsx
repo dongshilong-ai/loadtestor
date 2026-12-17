@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import AddIcon from "@mui/icons-material/Add";
-import BarChartIcon from "@mui/icons-material/BarChart";
 import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import StopIcon from "@mui/icons-material/Stop";
@@ -27,13 +26,13 @@ import { errorMessage, type NotifyFn, useNotifier } from "../notify";
 import {
   formatDateTime,
   formatDuration,
-  formatMs,
   formatNum,
   formatTime,
 } from "../format";
 import SectionHeader from "./SectionHeader";
 import StateChip, { levelColor } from "./StateChip";
 import StatTile from "./StatTile";
+import RunResults from "./RunResults";
 
 const POLL_MS = 2000;
 const POLL_STATES = new Set(["RUNNING", "PARSING"]);
@@ -154,28 +153,6 @@ function RunDetailView({
   const duration = durationMeta(run);
   const shards = status?.shards ?? detail.shards;
 
-  const statTiles = stats
-    ? [
-        { label: "Mean", value: formatMs(stats.mean_ms) },
-        { label: "Min", value: formatMs(stats.min_ms) },
-        { label: "Max", value: formatMs(stats.max_ms) },
-        { label: "P50", value: formatMs(stats.p50_ms) },
-        { label: "P80", value: formatMs(stats.p80_ms) },
-        { label: "P90", value: formatMs(stats.p90_ms) },
-        { label: "P99", value: formatMs(stats.p99_ms) },
-        { label: "Messages", value: formatNum(stats.messages) },
-      ]
-    : [
-        { label: "Mean", value: "—" },
-        { label: "Min", value: "—" },
-        { label: "Max", value: "—" },
-        { label: "P50", value: "—" },
-        { label: "P80", value: "—" },
-        { label: "P90", value: "—" },
-        { label: "P99", value: "—" },
-        { label: "Messages", value: "—" },
-      ];
-
   return (
     <Paper elevation={2} sx={{ p: 3, borderRadius: 3 }}>
       <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
@@ -230,33 +207,6 @@ function RunDetailView({
         />
         <StatTile label="Workers" value={String(run.worker_count)} />
       </Box>
-
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-        <BarChartIcon fontSize="small" color="primary" />
-        <Typography variant="subtitle1" fontWeight={700}>
-          Statistics
-        </Typography>
-      </Stack>
-      <Box
-        sx={{
-          display: "grid",
-          gap: 2,
-          gridTemplateColumns: {
-            xs: "repeat(2, 1fr)",
-            sm: "repeat(4, 1fr)",
-          },
-          mb: 1,
-        }}
-      >
-        {statTiles.map((tile) => (
-          <StatTile key={tile.label} label={tile.label} value={tile.value} />
-        ))}
-      </Box>
-      {!stats && (
-        <Typography variant="caption" color="text.secondary" sx={{ mb: 2, display: "block" }}>
-          Awaiting analysis
-        </Typography>
-      )}
 
       <Divider sx={{ my: 2 }} />
 
@@ -328,6 +278,10 @@ function RunDetailView({
         </Table>
         </TableContainer>
       )}
+
+      <Divider sx={{ my: 2 }} />
+
+      <RunResults stats={stats} />
     </Paper>
   );
 }

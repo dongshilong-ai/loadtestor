@@ -1,0 +1,155 @@
+import BarChartIcon from "@mui/icons-material/BarChart";
+import { Box, Chip, Paper, Stack, Typography } from "@mui/material";
+import type { RunStats } from "../types";
+import { formatMs, formatNum } from "../format";
+
+function ResultTile({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent: string;
+}) {
+  return (
+    <Box
+      sx={{
+        p: 2,
+        borderRadius: 2,
+        border: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        borderTop: "3px solid",
+        borderTopColor: accent,
+      }}
+    >
+      <Typography
+        variant="overline"
+        color="text.secondary"
+        sx={{ letterSpacing: 1, lineHeight: 1.4 }}
+      >
+        {label}
+      </Typography>
+      <Typography variant="h4" fontWeight={700} sx={{ lineHeight: 1.2 }}>
+        {value}
+      </Typography>
+    </Box>
+  );
+}
+
+function PercentileRow({
+  label,
+  value,
+  max,
+  color,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  color: string;
+}) {
+  const pct = max > 0 && Number.isFinite(value) ? Math.max(2, Math.min(100, (value / max) * 100)) : 0;
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: { xs: "36px 1fr 88px", sm: "44px 1fr 96px" },
+        alignItems: "center",
+        gap: 1.5,
+      }}
+    >
+      <Typography variant="body2" fontWeight={700}>
+        {label}
+      </Typography>
+      <Box sx={{ height: 12, borderRadius: 999, bgcolor: "grey.100", overflow: "hidden" }}>
+        <Box
+          sx={{
+            height: "100%",
+            width: `${pct}%`,
+            borderRadius: 999,
+            background: `linear-gradient(90deg, ${color}bb, ${color})`,
+          }}
+        />
+      </Box>
+      <Typography
+        variant="body2"
+        align="right"
+        sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+      >
+        {formatMs(value)}
+      </Typography>
+    </Box>
+  );
+}
+
+export default function RunResults({ stats }: { stats: RunStats | null }) {
+  return (
+    <Paper
+      elevation={2}
+      sx={{ borderRadius: 2, overflow: "hidden", border: "1px solid", borderColor: "divider" }}
+    >
+      <Box
+        sx={{
+          px: 3,
+          py: 1.75,
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          background:
+            "linear-gradient(90deg, rgba(37,99,235,0.10), rgba(124,58,237,0.07))",
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <BarChartIcon color="primary" fontSize="small" />
+        <Typography variant="subtitle1" fontWeight={700}>
+          Turnaround results
+        </Typography>
+        <Box sx={{ flexGrow: 1 }} />
+        {stats && <Chip size="small" label={`${formatNum(stats.messages)} messages`} />}
+      </Box>
+
+      <Box sx={{ p: 3 }}>
+        {!stats ? (
+          <Typography color="text.secondary">
+            Awaiting analysis — per-order turnaround results appear here after the capture is
+            parsed.
+          </Typography>
+        ) : (
+          <>
+            <Typography variant="caption" color="text.secondary">
+              Turnaround time
+            </Typography>
+            <Box
+              sx={{
+                display: "grid",
+                gap: 2,
+                mt: 1,
+                gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+              }}
+            >
+              <ResultTile label="Mean" value={formatMs(stats.mean_ms)} accent="#2563eb" />
+              <ResultTile label="Min" value={formatMs(stats.min_ms)} accent="#16a34a" />
+              <ResultTile label="Max" value={formatMs(stats.max_ms)} accent="#ef4444" />
+            </Box>
+
+            <Typography
+              variant="overline"
+              color="text.secondary"
+              sx={{ display: "block", mt: 3, letterSpacing: 1 }}
+            >
+              Percentiles
+            </Typography>
+            <Stack spacing={1.25} sx={{ mt: 1 }}>
+              <PercentileRow label="P50" value={stats.p50_ms} max={stats.max_ms} color="#2563eb" />
+              <PercentileRow label="P80" value={stats.p80_ms} max={stats.max_ms} color="#0891b2" />
+              <PercentileRow label="P90" value={stats.p90_ms} max={stats.max_ms} color="#f59e0b" />
+              <PercentileRow label="P99" value={stats.p99_ms} max={stats.max_ms} color="#ef4444" />
+            </Stack>
+          </>
+        )}
+      </Box>
+    </Paper>
+  );
+}
