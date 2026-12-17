@@ -1,0 +1,32 @@
+package api
+
+import (
+	"context"
+
+	"example.com/loadtest/internal/store"
+)
+
+// Store is the persistence surface required by the REST API. *store.DB
+// satisfies this interface.
+type Store interface {
+	ListTemplates(ctx context.Context) ([]store.TemplateRecord, error)
+	GetTemplate(ctx context.Context, id string) (store.TemplateRecord, error)
+	CreateTemplate(ctx context.Context, t store.TemplateRecord) error
+	UpdateTemplate(ctx context.Context, t store.TemplateRecord) error
+	DeleteTemplate(ctx context.Context, id string) error
+
+	CreateRule(ctx context.Context, r store.RuleRecord) error
+	ListRules(ctx context.Context, templateID string) ([]store.RuleRecord, error)
+	UpdateRule(ctx context.Context, r store.RuleRecord) error
+	DeleteRule(ctx context.Context, id string) error
+
+	CreateMix(ctx context.Context, m store.MixRecord) error
+	GetMix(ctx context.Context, id string) (store.MixRecord, error)
+	ListMixes(ctx context.Context) ([]store.MixRecord, error)
+	UpdateMix(ctx context.Context, m store.MixRecord) error
+	DeleteMix(ctx context.Context, id string) error
+
+	ListInstruments(ctx context.Context) ([]string, error)
+}
+
+var _ Store = (*store.DB)(nil)
