@@ -21,39 +21,53 @@ This system flips the model: **capture the wire, compute later.**
   `send → order acknowledgement → trade`, straight from packet timestamps.
 - Results are stored as compact **aggregates in PostgreSQL** and per-message records in
   **Parquet**, then explored through a **web UI + REST API**.
+- A dedicated **Backend Orchestrator** provisions and tears down the worker pods, injects
+  each run's **user identity, target endpoints and credentials**, and monitors per-node
+  progress.
 
 The hot path stays lean (no telemetry per message); measurement is exact at the network
 layer; and because both directions of a correlation are captured on the **same pod
 interface**, turnaround uses a **single clock — no cross-host skew**.
 
 ```
-             +--------------------------------------------------------------+
-             |  Control Plane (Go): REST API + embedded Web UI             |
-             |  templates / rules / mixes  •  plan & launch runs            |
-             |  Run Coordinator   •  status & results                       |
-             +---------------------+----------------------+-----------------+
-                                   | SQL                  | queries
-                        +----------v---------+   +---------v----------+
-                        |  PostgreSQL        |   |  Results query      |
-                        |  control + aggs    |   |  (DuckDB over       |
-                        +--------------------+   |   Parquet)          |
-                                                 +---------+----------+
-   +---------------------- Run = Kubernetes Job (N pods) -----+-------------+
-   |  Pod i                                                  |             |
-   |    [ Load Worker ] --sends orders--> gateway endpoints   |             |
-   |    [ tcpdump sidecar ] --writes pcap--> /captures  ------+--> RWX PVC  |
-   +----------------------------------------------------------+             |
-                                                                           |
-   +---------------------- Parse / Ingest (wave, batch) ------------------v--+
-   |  pcap -> FIX/binary decode -> correlate ClOrdID -> ack/trade -> deltas  |
-   |         -> Parquet (per-message)   +   -> HDR histograms -> PG aggs     |
-   |         -> delete consumed pcap segments (bounded storage)              |
-   +-------------------------------------------------------------------------+
+   +--------------------------- Control Plane (Go) ---------------------------+
+   |  REST API + embedded Web UI                                              |
+   |  Templates / Plans / Runs  •  plan & launch  •  status & results         |
+   +---------------------------------+----------------------------------------+
+                                     | launch (RunSpec: plan, shards, target,
+                                     |   workers, rate, endpoints, user, creds)
+                                     v
+   +---------------------- Backend Orchestrator (separate) -------------------+
+   |  provision / tear down worker pods   •   inject user, endpoints, creds  |
+   |  watch Job/Pod status + worker heartbeats   •   report / reconcile      |
+   +--------+--------------------------------------------+-------------------+
+            | k8s API                                    ^ watch / poll
+            | create/delete Job; ConfigMap + Secret      | Job/Pod conditions,
+            v                                            | run_events (progress)
+   +-------------------------- Run = Job (N worker pods) -+-------------------+
+   |  Pod i                                                                   |
+   |    [ Load Worker ]  user + endpoint + credentials (Secret/ConfigMap)     |
+   |         | sends FIX / LME-binary orders                                  |
+   |         v                                                                |
+   |    gateway endpoint(s)                                                   |
+   |    [ tcpdump sidecar ] --pcap--> /captures -----------+                  |
+   +-------------------------------------------------------|------------------+
+                                                           | RWX PVC
+   +---------------------- Parse / Ingest (wave, batch) <--+------------------+
+   |  pcap -> FIX/binary decode -> correlate -> turnaround deltas             |
+   |       -> Parquet (records) + HDR histograms -> PostgreSQL aggregates     |
+   |       -> delete consumed pcap segments                                   |
+   +--------------------------------------------------------------------------+
+
+   PostgreSQL: control + per-protocol aggregates     Secrets: per-run credentials
+   ConfigMap: per-run shards/endpoints               run_events: progress/health
 ```
 
 The architecture is deliberately **capture-first / file-based batch** ("Approach B"): it
 trades real-time visibility for lossless capture, cheap storage, and a PostgreSQL database
 that only ever holds control-plane rows and compact aggregates — never a billion raw rows.
+The control plane and lifecycle orchestration are split so that the **Backend Orchestrator
+is the only component with Kubernetes write access and credential material**.
 
 ---
 
@@ -66,7 +80,8 @@ that only ever holds control-plane rows and compact aggregates — never a billi
 | **Deterministic generation** | Every message is a pure function of `(seed, shard, index)` → reproducible runs and debuggable results. |
 | **Bounded storage** | Raw pcap is parsed in waves and deleted; only Parquet records + aggregates are retained. |
 | **Horizontal scale by sharding** | The message space is partitioned across worker pods; each pod owns a contiguous shard. |
-| **Control/data-plane split** | A small control plane (API/UI/coordinator + PG) orchestrates; workers and parsers are ephemeral Jobs. |
+| **Control / orchestration / data split** | The control plane defines runs; the Backend Orchestrator owns pod lifecycle, secrets and monitoring; workers are ephemeral and unprivileged. |
+| **Least-privilege provisioning** | Only the orchestrator can create/delete Jobs and read credential Secrets; workers receive exactly what a run needs. |
 | **Fit the platform** | Data plane uses only Kubernetes PV/PVC + an existing PostgreSQL — no Kafka/ClickHouse/S3 required. |
 
 ---
@@ -75,54 +90,82 @@ that only ever holds control-plane rows and compact aggregates — never a billi
 
 | Component | Responsibility | Key tech |
 |---|---|---|
-| **Control Plane API/UI** | CRUD for templates/rules/mixes, plan & launch runs, status, (later) results; embeds the SPA. | Go `net/http` (1.22 `ServeMux`), `go:embed`, vanilla JS |
-| **Run Coordinator** | State machine (`PENDING→RUNNING→PARSING→FINALIZING→COMPLETED`), shard planning, builds the worker Job spec, creates/deletes Jobs. | Pure Go; `JobOrchestrator` seam (no-op locally, `client-go` in-cluster) |
-| **Load Worker** | Renders messages from mix+rules, rate-limits sends, maintains FIX/binary sessions, reconnects with backoff. | Go; `Session` interface; token-bucket scheduler |
-| **Capture sidecar** | Captures traffic to/from gateway endpoints into rotating pcap files. | `tcpdump -i any -nn -s 0 -B 4096 -C <MB>`, `CAP_NET_RAW` |
-| **Parse / Ingest** | Parse pcap (FIX + LME binary), correlate orders, compute deltas, write Parquet + aggregates, delete pcap. | `pcapgo`, in-house decoders, HDR histograms, Parquet *(deferred)* |
-| **Store** | Control tables + aggregates; per-interval latency percentiles. | PostgreSQL 17, `pgx/v5`, `CopyFrom`, advisory-locked migrations |
-| **Results** | Timeseries/percentiles from PG; per-order drill-down from Parquet. | SQL; DuckDB over Parquet *(deferred)* |
-| **Web UI** | Template/mix editor, run plan preview, launcher, live status + stop. | Vanilla JS `fetch`, `textContent` rendering (XSS-safe) |
+| **Control Plane API/UI** | CRUD for templates/rules/plans, launch runs, status, results; embeds the SPA. | Go `net/http` (1.22 `ServeMux`), `go:embed`, React + MUI |
+| **Run Planner / Coordinator (control plane)** | Run state machine (`PENDING→RUNNING→PARSING→FINALIZING→COMPLETED`), shard planning, builds the **RunSpec**, hands it to the Backend Orchestrator, exposes status/results. No direct Kubernetes access. | Pure Go |
+| **Backend Orchestrator (separate deployment)** | Receives a RunSpec; **provisions and tears down** the worker Job (N pods); injects the per-run **user**, **target endpoints**, and **credentials** (ConfigMap + Secret); **watches** Job/Pod status and worker heartbeats to monitor each node's progress; retries/replaces failed pods, marks shards failed; reports state back. | Go; `client-go` (Jobs, Pods, Secrets, ConfigMaps), informers/watches, RBAC, per-run ServiceAccount |
+| **Credentials & run config** | Per-run user + credential material as a Kubernetes **Secret**; shard plan + target endpoints as a **ConfigMap**, mounted into each worker pod. Never returned by the API or written to logs. | k8s Secrets / ConfigMaps, RBAC scoping |
+| **Load Worker** | Renders messages from the plan+rules, rate-limits sends, opens FIX/binary sessions to the configured endpoint as the configured user, reconnects with backoff, emits heartbeats. | Go; `Session` interface; token-bucket scheduler |
+| **Capture sidecar** | Captures traffic to/from the target endpoints into rotating pcap files (BPF filter built from the run's endpoints). | `tcpdump -i any -nn -s 0 -B 4096 -C <MB>`, `CAP_NET_RAW` |
+| **Parse / Ingest** | Parse pcap (FIX + LME binary), correlate orders, compute deltas, write Parquet + per-protocol aggregates, delete pcap. | `pcapgo`, in-house decoders, HDR histograms, Parquet *(deferred)* |
+| **Store** | Control tables + per-protocol aggregates; per-interval latency percentiles. | PostgreSQL 17, `pgx/v5`, `CopyFrom`, advisory-locked migrations |
+| **Results** | Timeseries/percentiles (FIX vs BIN) from PG; per-order drill-down from Parquet. | SQL; DuckDB over Parquet *(deferred)* |
+| **Web UI** | Template/Plan editors, nested rules, run launcher, live status, lifecycle preview, turnaround results (FIX/BIN tabs). | React + MUI (Vite), embedded via `go:embed` |
 
 ---
 
-## 4. Message model — templates + field variation
+## 4. Message model — templates, rules, plans
 
-A message is **a template with placeholders**, filled by deterministic rules, chosen from a
-weighted **mix**.
+A message is a **template with placeholders**, filled by deterministic rules. Rules belong
+to their template; a **plan** is a weighted mix of templates.
 
 - **Template**: SOH-delimited FIX (`35=D|11={ClOrdID}|55={Symbol}`) or a binary template
-  with `{placeholders}`.
-- **Variation rules** (per placeholder): `seq`, `int_range`, `decimal_range`, `normal`,
-  `choice`, `weighted`, `lookup` (instrument catalog), `timestamp`.
-- **Mix**: weighted set of templates (e.g. 70% New / 20% Cancel / 10% Replace).
+  with `{placeholders}`, plus the set of field rules that populate it.
+- **Variation rules** (one per field): `seq` (increase/decrease), `int_range` /
+  `decimal_range` (random from range), `choice` / `weighted` (random from list), `normal`,
+  `lookup` (instrument catalog), `timestamp`, and **`ref`** — reference a prior message's
+  field (e.g. `OrigClOrdID` → a previous order's `ClOrdID`, nearest or random prior, within
+  the shard).
+- **Plan**: weighted set of templates (e.g. 60% New / 20% Cancel / 20% Amend). Carries no
+  load settings — it is pure message composition.
+- **Run**: one plan plus execution parameters — target messages, worker count, per-worker
+  rate, endpoints, seed. Duration is derived: `ceil(target / (workers × rate))`.
 - **Determinism**: the RNG is seeded from `hash(seed, shard, index, field)`, so the same
-  inputs always produce the same messages.
-
-This makes runs **reproducible** and lets the UI express intent declaratively rather than
-scripting individual messages.
+  inputs always produce the same messages (and the same cross-message references).
 
 ---
 
 ## 5. Run lifecycle
 
 ```
- PENDING --start--> RUNNING --workers done--> PARSING --all parsed--> FINALIZING --> COMPLETED
-    |                 |                         |                        |
-    +--> STOPPED      +--> STOPPED / FAILED     +--> FAILED              +--> FAILED
+ PENDING --request--> PROVISIONING --pods ready--> RUNNING --workers done--> PARSING --> FINALIZING --> COMPLETED
+    |                      |                          |                          |
+    +--> STOPPED           +--> FAILED                +--> STOPPED / FAILED      +--> FAILED
 ```
 
-- **Plan** (`POST /runs/plan`) previews the shard split without side effects.
-- **Create/Launch** (`POST /runs`) persists the run, plans shards, and asks the coordinator
-  to create the worker Job.
-- **Status** (`GET /runs/{id}/status`) reports state, total messages, and per-shard state.
-- **Stop** (`POST /runs/{id}/stop`) is allowed only from active states.
+- **Plan** (`POST /plans/{id}/preview`) renders a short lifecycle sequence; `POST /runs/plan`
+  previews the shard split — both side-effect free.
+- **Launch** (`POST /runs`) persists the run, plans shards, and submits a **RunSpec** to the
+  Backend Orchestrator.
+- **Provision** — the orchestrator creates a Kubernetes Job (N worker pods), a ConfigMap with
+  the shard/endpoint spec, and mounts the per-run credential **Secret**; each pod is one
+  worker node configured with the run's user, endpoint and credentials.
+- **Monitor** — the orchestrator watches Job/Pod status and worker heartbeats/events, updates
+  per-node progress, replaces failed pods within the retry budget or marks shards failed, and
+  reports run state back to the control plane.
+- **Status / Stop** — `GET /runs/{id}/status` reports state and per-shard progress;
+  `POST /runs/{id}/stop` asks the orchestrator to tear the Job down.
+- **Teardown** — on completion, stop or failure the orchestrator deletes the Job/Pods (with a
+  Job TTL as a backstop), removing run config and credential mounts.
+
+### Provisioning, credentials & monitoring
+
+- **User identity & credentials**: each run specifies a user and references credential
+  material held in a Kubernetes **Secret**. The orchestrator mounts/injects it only into the
+  worker pods; it is never surfaced by the API or written to logs.
+- **Target endpoints**: supplied in the RunSpec, materialized in the run ConfigMap, and used
+  both by the worker sessions and to build the capture BPF filter.
+- **Least privilege**: only the orchestrator has RBAC to create/delete Jobs and read the
+  scoped Secrets; workers run under a per-run ServiceAccount with no Kubernetes write access.
+- **Monitoring & reconciliation**: a watch/reconcile loop compares the desired node count
+  against actual Job/Pod status, consumes worker heartbeats/progress (via `run_events`), and
+  drives retries, failure marking and teardown.
 
 ---
 
 ## 6. Measurement methodology
 
-For each order we correlate on `ClOrdID` (FIX tag 11) / order id (binary decode):
+For each order we correlate on `ClOrdID` (FIX tag 11) / order id (binary decode), keeping
+**FIX and BIN results separate**:
 
 | Metric | Definition |
 |---|---|
@@ -131,15 +174,17 @@ For each order we correlate on `ClOrdID` (FIX tag 11) / order id (binary decode)
 | **No-response** | order with no matching ack within a timeout, classified explicitly |
 
 Deltas come from pcap capture timestamps on a single pod clock. Aggregation is done with
-**HDR histograms per (interval, instrument, shard)**, so p50/p90/p95/p99/max are cheap to
-store and fast to query without scanning raw records.
+**HDR histograms per (protocol, interval, instrument, shard)**, producing mean/min/max and
+p50/p80/p90/p99 for **FIX** and **BIN** independently.
 
 ---
 
 ## 7. Storage model and sizing
 
-**PostgreSQL** (control + results): `templates`, `variation_rules`, `mixes`, `instruments`,
-`runs`, `run_shards`, `run_events`, `parsed_segments`, `agg_interval`, `agg_run`.
+**PostgreSQL** (control + results): `templates`, `variation_rules`, `mixes` (the Plan:
+weighted templates), `instruments`, `runs` (incl. `target_messages`, `rate_per_worker`,
+`target_rate`, `duration_sec`, timestamps), `run_shards`, `run_events`,
+`run_protocol_stats` (per run × `FIX`/`BIN`), `parsed_segments`, `agg_interval`, `agg_run`.
 
 **PVC** (RWX): rotating pcap (ephemeral) and Parquet (retained).
 
@@ -162,12 +207,12 @@ continuously.
 | HTTP / API | **`net/http`** with Go 1.22 method patterns | No framework overhead; small surface |
 | Database | **PostgreSQL 17 + `pgx/v5`** | Already present; batched `CopyFrom`, idempotent upsert, advisory-locked migrations |
 | Capture | **`tcpdump`** (`CAP_NET_RAW`) | Faithful wire capture; long toolsmith track record; no kernel modules |
-| Orchestration | **Kubernetes Jobs + RWX PVC** | Ephemeral per-run workers; shared capture/Parquet volume |
-| Job API (in-cluster) | **`client-go`** *(deferred)* | Create/delete Jobs from the coordinator |
+| Worker runtime | **Kubernetes Jobs + RWX PVC** | Ephemeral per-run worker nodes; shared capture/Parquet volume |
+| **Backend Orchestrator** | **`client-go`** (Jobs, Pods, Secrets, ConfigMaps; informers/watches) | Provision/teardown + per-node status monitoring as a dedicated, least-privilege service |
 | Pcap / protocol | **`pcapgo` + in-house FIX/LME decoders** *(deferred)* | Reuse existing parsers; stream packet-by-packet |
-| Latency stats | **`HdrHistogram`** *(deferred)* | Accurate tail percentiles at low storage cost |
+| Latency stats | **`HdrHistogram`** *(deferred)* | Accurate tail percentiles, per protocol, at low storage cost |
 | Columnar / query | **Parquet + DuckDB (go-duckdb)** *(deferred)* | Cheap per-message retention; SQL drill-down over files |
-| Web UI | **vanilla JS + CSS**, embedded via `go:embed` | Zero build step, no CDN, XSS-safe rendering |
+| Web UI | **React + MUI (Vite)**, embedded via `go:embed` | Consistent, accessible UI; XSS-safe rendering |
 | Testing | **`go test`**, `httptest`, local PostgreSQL, `kind` *(deferred)* | Real DB round-trips; deterministic fakes for clock/session |
 
 ---
@@ -176,6 +221,9 @@ continuously.
 
 - **Approach B (capture-first batch) over live streaming.** Lossless capture, cheapest
   storage, PG isolated from 1B-row ingest. Cost: results are delayed, two-phase pipeline.
+- **Separate Backend Orchestrator over in-process job creation.** The control plane stays
+  API-only; the orchestrator is the single component with Kubernetes write access and
+  credential handling, which improves security, scaling and independent failure isolation.
 - **tcpdump sidecar over eBPF.** Simpler and portable; cost is a `NET_RAW` capability and
   per-pod capture tuning.
 - **PostgreSQL + Parquet over Kafka/ClickHouse.** Honors the "PV/PVC + existing PG only"
@@ -194,7 +242,8 @@ continuously.
 - **Throughput:** ~11.5k msg/s at 1B/day, ~3.5k msg/s at 300M/day; design headroom for
   ~100k/s bursts (more workers, tuned capture buffers).
 - **Horizontal scale:** increase `worker_count` → more shards → more pods. The shard planner
-  keeps partitions contiguous with no gaps/overlap; rates sum to the target.
+  keeps partitions contiguous with no gaps/overlap; rates sum to the target. The orchestrator
+  reconciles the actual pod count to the desired count.
 - **Capture tuning:** `-s 0` full packets, `-B 4096` buffer, `-C` rotation, endpoint-scoped
   BPF filter; monitor kernel drop counts and flag `capture_incomplete` if any are dropped.
 - **Rate control:** per-worker token-bucket scheduler with optional ramp profiles and
@@ -205,39 +254,41 @@ continuously.
 ## 11. Implementation status
 
 **Built and reviewed (branch `feat/loadtest-v1`):**
-domain model; PostgreSQL store (schema, idempotent aggregate upsert, migration lock);
-env config; template parser; deterministic variation rules; renderer + weighted mix;
-pluggable encoder adapter (FIX/LME structural validators); REST CRUD + validation
-(server-generated UUIDs, input checks, catalog-aware); embedded web UI (template/mix/rule
-editor, **run plan preview, launcher, live status, stop**); shard planner; context-aware
-rate scheduler; worker driver with send→reconnect retry loop; tcpdump argv + drop-stat
-parser; coordinator state machine + Job-spec builder + orchestrator seam (no-op locally);
-run planning/lifecycle API; `/healthz`; Kubernetes manifests (namespace, RWX PVC, RBAC,
-API Deployment/Service, example worker/parse Jobs, capture entrypoint).
+domain model; PostgreSQL store (schema, migrations, idempotent upserts, per-protocol
+`run_protocol_stats`); env config; template parser; deterministic variation rules incl. the
+`ref` reference rule (OrigClOrdID → prior ClOrdID, previous/random); renderer + weighted
+plans; pluggable encoder adapter; REST CRUD for templates/rules/plans and run lifecycle
+(shard planning, target-message runs with run-owned `rate_per_worker`, timestamps,
+per-protocol stats, lifecycle preview); React + MUI UI (sidebar Templates/Plans/Runs, nested
+rules, plan lifecycle preview, FIX/BIN turnaround tabs); worker driver with send→reconnect;
+tcpdump argv + drop stats; coordinator state machine + RunSpec/Job builder with a
+`client-go` `K8sOrchestrator` and a local `NoopOrchestrator`; Kubernetes manifests.
 
-**Designed, deferred (traffic analysis & cluster integration):**
-real `client-go` Job orchestrator; pcap segment discovery; FIX/binary correlation; Parquet
-writer; HDR histogram ingestion; metrics API; DuckDB drill-down; retention/cleanup;
-`kind`-based integration test; capture-correctness load test; scale runbook.
+**Designed / next:**
+run the orchestrator as its own deployment with per-run **user + credential Secret**
+injection and a **watch/reconcile monitor** for per-node progress and pod replacement;
+pcap segment discovery; FIX/BIN correlation; Parquet writer; HDR ingestion; metrics/DuckDB
+drill-down; retention; `kind` integration; capture-correctness load test; scale runbook.
 
 ---
 
 ## 12. Repository map
 
 ```
-cmd/api            REST API + embedded UI server
-cmd/worker         worker entrypoint (Session wiring TODO)
-internal/model     domain types
-internal/store     PostgreSQL schema + access (control + aggregates)
-internal/generate  template parsing, variation rules, renderer, mix
-internal/adapter   FIX/LME validation seam (in-house encoder TODO)
-internal/worker    shard planner, rate scheduler, driver + Session seam
-internal/capture   tcpdump argv + drop-stat parsing
-internal/coordinator  state machine, Job spec, orchestrator seam
-internal/api       HTTP handlers, router, RunService seam
-web                embedded SPA (templates/rules/mixes + runs)
-deploy/k8s         manifests (incl. examples/) + capture sidecar
-docs/plans         design + implementation plan
+cmd/api                 REST API + embedded UI server
+cmd/worker              worker entrypoint (Session wiring TODO)
+cmd/orchestrator        Backend Orchestrator service (planned: separate deployment)
+internal/model          domain types
+internal/store          PostgreSQL schema + access (control, per-protocol stats)
+internal/generate       template parsing, variation rules (incl. ref), renderer, plan mix
+internal/adapter        FIX/LME validation seam (in-house encoder TODO)
+internal/worker         shard planner, rate scheduler, driver + Session seam
+internal/capture        tcpdump argv + drop-stat parsing
+internal/coordinator    state machine, RunSpec/Job builder, client-go + no-op orchestrators
+internal/api            HTTP handlers, router, RunService seam
+web                     embedded React + MUI SPA
+deploy/k8s              manifests (incl. examples/) + capture sidecar
+docs/plans              design + implementation plan
 ```
 
 ---

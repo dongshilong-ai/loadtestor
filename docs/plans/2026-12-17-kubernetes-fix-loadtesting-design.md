@@ -49,27 +49,32 @@ system and is reused as the load driver.
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  Control Plane (Go)  —  REST API + embedded Web UI           │
-│  • template/rule/mix CRUD   • run launcher   • status/results│
-│  • Run Coordinator (spawns k8s Jobs, tracks state)           │
+│  • templates/rules/plans CRUD • plan & launch • status/results│
+│  • Run Planner: state machine, shard plan, builds RunSpec     │
 └───────────────┬──────────────────────────────┬──────────────┘
-                │ creates Jobs / reads PG      │ queries
-        ┌───────▼────────┐              ┌───────▼────────┐
-        │ PostgreSQL     │              │ Results Query  │
-        │ control + aggs │              │ (DuckDB over   │
-        └────────────────┘              │  Parquet)      │
-                                         └───────┬────────┘
-   ┌──────────────── Run (k8s Job, N pods) ───────┼────────────────┐
-   │  Pod i:                                       │                │
-   │   [Load Worker]──sends──▶ gateway endpoints   │                │
-   │   [tcpdump sidecar]──writes──▶ /captures/run_i/part-*.pcap ────┘
-   └───────────────────────────────────────────────┬──────────────┘
+                │ RunSpec (launch)             │ queries
+                ▼                              ▼
+   ┌────────────────────────────────┐   ┌────────────────────┐
+   │ Backend Orchestrator (separate)│   │ Results Query      │
+   │ • create/delete worker pods    │   │ (DuckDB/Parquet)   │
+   │ • inject user/endpoint/creds   │   └─────────┬──────────┘
+   │ • watch Job/Pod status+events  │             │
+   └───────┬────────────────▲────────┘             │
+           │ k8s API        │ watch/poll           │
+           ▼                │                      │
+   ┌──────────────── Run (k8s Job, N pods) ───────┼───────────┐
+   │  Pod i: user + endpoint + creds (Secret/CM)   │           │
+   │   [Load Worker]──sends──▶ gateway endpoints   │           │
+   │   [tcpdump sidecar]──writes──▶ /captures ─────┼──▶ RWX PVC│
+   └───────────────────────────────────────────────┼───────────┘
                                                      │ RWX PVC
-   ┌──────────────── Parse/Ingest (wave Job) ───────▼──────────────┐
-   │ pcap → FIX/binary parse → correlate ClOrdID/OrderID           │
-   │      → turnaround deltas                                       │
-   │      → Parquet segments (PV) + aggregates (PG via COPY)        │
-   │      → delete consumed pcap segments                           │
-   └────────────────────────────────────────────────────────────────┘
+   ┌──────────────── Parse/Ingest (wave Job) ───────▼──────────┐
+   │ pcap → FIX/binary parse → correlate → turnaround deltas    │
+   │      → Parquet (PV) + per-protocol aggregates (PG)          │
+   │      → delete consumed pcap segments                        │
+   └─────────────────────────────────────────────────────────────┘
+
+   PostgreSQL (control + FIX/BIN aggregates)   Secrets (per-run credentials)
 ```
 
 ### Key properties
@@ -91,25 +96,42 @@ system and is reused as the load driver.
 REST sketch:
 - `POST/GET/PUT/DELETE /api/v1/templates`
 - `POST/GET/PUT/DELETE /api/v1/rules`
-- `POST/GET/PUT/DELETE /api/v1/mixes`
+- `POST/GET/PUT/DELETE /api/v1/plans` (+ `GET /plans/{id}/runs`, `POST /plans/{id}/preview`)
 - `GET /api/v1/instruments`
-- `POST /api/v1/runs` (create + start), `GET /api/v1/runs`, `GET /api/v1/runs/{id}`
+- `POST /api/v1/runs` (create + start; `target_messages`, `worker_count`, `rate_per_worker`, endpoints, seed)
+- `GET /api/v1/runs`, `GET /api/v1/runs/{id}` (run + shards + FIX/BIN stats)
 - `POST /api/v1/runs/{id}/stop`
 - `GET /api/v1/runs/{id}/status`
+- `POST /api/v1/runs/{id}/stats` (per protocol: FIX/BIN)
+- `GET /api/v1/runs/{id}/events`
 - `GET /api/v1/runs/{id}/metrics?interval=&instrument=`
 - `GET /api/v1/runs/{id}/orders?filters...` (DuckDB drill-down)
 
-Web UI pages: Templates, Mix Builder, Launch Run, Live Run Dashboard (polling),
-Results/Analysis (throughput; p50/p95/p99 over time; per instrument; error breakdown;
-order drill-down).
+Web UI pages: Templates (with nested rules), Plans (mix + lifecycle preview + associated
+runs), Runs (launcher, live status, FIX/BIN turnaround results, events).
 
-### 4.2 Run Coordinator
-- Part of the control plane (may be a separate goroutine/deployment).
+### 4.2 Run Planner / Coordinator (control plane)
+- Part of the control plane; **no direct Kubernetes access**.
 - On run creation: compute shard plan `(startIndex, count, rateProfile, seed, endpoints)`
-  per worker; choose worker count; create the worker Job and per-run PVC subdirectories.
-- Track shard/job state; transition run state machine
-  `PENDING → RUNNING → PARSING → FINALIZING → COMPLETED | FAILED | STOPPED`.
-- Monitor tcpdump drop metrics; flag `capture_incomplete` if kernel drops > 0.
+  per worker; choose worker count; assemble a **RunSpec** (plan, shards, target messages,
+  workers, rate, endpoints, user, credential reference) and hand it to the Backend
+  Orchestrator.
+- Track run state; transition the state machine
+  `PENDING → PROVISIONING → RUNNING → PARSING → FINALIZING → COMPLETED | FAILED | STOPPED`.
+
+### 4.2.1 Backend Orchestrator (separate deployment)
+- A dedicated service (its own Deployment) and the **only** component with Kubernetes write
+  access and credential handling.
+- **Provision / teardown**: creates a `batch/v1` Job with N worker pods; on completion, stop
+  or failure deletes the Job/Pods (Job TTL as a backstop).
+- **Per-run configuration**: injects the run's **user**, **target endpoints** (ConfigMap) and
+  **credentials** (Secret) into each worker pod; materializes the shard spec ConfigMap.
+- **Monitoring**: watches Job/Pod conditions and worker heartbeats/`run_events`; tracks
+  per-node progress, retries/replaces failed pods within budget, marks shards failed, and
+  reports state back to the control plane.
+- **Security**: per-run ServiceAccount, scoped RBAC (create/delete Jobs, read Pods/status,
+  read the run's Secret), no secrets in logs or API responses.
+- **Tech**: Go + `client-go` (Jobs, Pods, Secrets, ConfigMaps; informers/watches).
 
 ### 4.3 Load Worker (extend existing Go service)
 - Inputs: shard spec, rate profile, endpoint set, rendered template/mix, deterministic seed.
@@ -141,14 +163,20 @@ order drill-down).
   service) exposed through the API.
 
 ## 5. Data Flow
-1. **Prepare** — define templates + field-variation rules + weighted mix in the UI → PG.
-2. **Launch** — API creates `Run`; coordinator computes shards and spawns worker Job
-   (parallelism = N) on a per-run RWX PVC.
-3. **Execute** — workers send at configured rate; sidecars rotate pcap to PVC.
-4. **Parse (wave)** — parser consumes completed segments during the run; emits Parquet +
-   aggregates; deletes pcap.
-5. **Analyze** — UI reads PG aggregates; DuckDB-over-Parquet for drill-down.
-6. **Retain** — pcap discarded post-parse; Parquet + aggregates retained per policy.
+1. **Prepare** — define templates + field rules + a weighted plan in the UI → PG.
+2. **Launch** — API creates `Run`; the planner computes shards and submits a **RunSpec** to
+   the Backend Orchestrator.
+3. **Provision** — the orchestrator creates a Job (parallelism = N) on the per-run RWX PVC,
+   a ConfigMap (shards + endpoints) and mounts the per-run credential **Secret**; each pod is
+   a worker node configured with the run's user, endpoint and credentials.
+4. **Execute** — workers send at the configured rate; sidecars rotate pcap to the PVC.
+5. **Monitor** — the orchestrator watches Job/Pod status and worker heartbeats/`run_events`,
+   tracks per-node progress, replaces failed pods or marks shards failed, and reports state.
+6. **Parse (wave)** — parser consumes completed segments during the run; emits Parquet +
+   per-protocol aggregates; deletes pcap.
+7. **Analyze** — UI reads PG aggregates (FIX/BIN); DuckDB-over-Parquet for drill-down.
+8. **Retain / Teardown** — pcap discarded post-parse; the orchestrator deletes Job/Pods and
+   run config; Parquet + aggregates retained per policy.
 
 ## 6. Data Model (PostgreSQL)
 
@@ -211,14 +239,22 @@ RWO only): per-worker PVCs mounted into the parse Job.
 
 ## 10. Kubernetes Specifics
 
-- **Deployments:** `api+ui` (RBAC to create Jobs for `runs`), optional `parse-worker`.
-- **Per-run Job:** parallelism = worker count; each pod has driver container + tcpdump
+- **Deployments:** `api+ui` (no direct Kubernetes write access), a separate
+  **`backend-orchestrator`** deployment (RBAC to create/delete Jobs, read Pods/status, and
+  read the run's Secret), optional `parse-worker`.
+- **Per-run Job:** parallelism = worker count; each pod has the driver container + tcpdump
   sidecar; `CAP_NET_RAW`; resource requests/limits; `topologySpreadConstraints` to avoid
   node capture contention.
+- **Per-run config & credentials:** a ConfigMap (shard plan + target endpoints) and a Secret
+  (user + credentials) are created/referenced by the orchestrator; both are mounted/injected
+  only into the worker pods and are never logged or returned by the API.
 - **Parse wave Job:** mounts the RWX PVC; runs incrementally during the run.
-- **Config/Secrets:** gateway endpoints, credentials, parser config, capture tuning.
 - **PVC:** one RWX PVC per run (or a shared PVC with per-run subdirectories).
-- **Security:** least-privilege; only `CAP_NET_RAW` added; non-root where possible.
+- **Security:** least-privilege orchestrator RBAC and a per-run ServiceAccount; workers have
+  no Kubernetes write access; only `CAP_NET_RAW` is added; non-root where possible.
+- **Monitoring / reconciliation:** informers/watches on Jobs and Pods plus worker heartbeats
+  (`run_events`) track per-node progress, drive pod replacement within the retry budget, and
+  trigger teardown on completion, stop or failure.
 
 ## 11. Testing Strategy
 
