@@ -1,0 +1,83 @@
+import type {
+  CreateRunInput,
+  CreateRunResult,
+  Mix,
+  MixInput,
+  Plan,
+  PlanRequest,
+  Rule,
+  RuleInput,
+  Run,
+  RunEvent,
+  RunStatus,
+  Template,
+  TemplateInput,
+  ValidationResult,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, headers: {} };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+
+  const res = await fetch(path, init);
+  const text = await res.text();
+
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    if (data && typeof data === "object" && "error" in data) {
+      const err = (data as { error?: unknown }).error;
+      if (typeof err === "string" && err) message = err;
+    }
+    throw new ApiError(message);
+  }
+
+  return data as T;
+}
+
+export const api = {
+  listTemplates: () => request<Template[]>("GET", "/api/v1/templates"),
+  createTemplate: (input: TemplateInput) =>
+    request<Template>("POST", "/api/v1/templates", input),
+  deleteTemplate: (id: string) =>
+    request<void>("DELETE", `/api/v1/templates/${id}`),
+  validateTemplate: (id: string) =>
+    request<ValidationResult>("POST", `/api/v1/templates/${id}/validate`),
+
+  listRules: (templateId: string) =>
+    request<Rule[]>("GET", `/api/v1/templates/${templateId}/rules`),
+  createRule: (input: RuleInput) => request<Rule>("POST", "/api/v1/rules", input),
+  deleteRule: (id: string) => request<void>("DELETE", `/api/v1/rules/${id}`),
+
+  listMixes: () => request<Mix[]>("GET", "/api/v1/mixes"),
+  createMix: (input: MixInput) => request<Mix>("POST", "/api/v1/mixes", input),
+
+  listRuns: () => request<Run[]>("GET", "/api/v1/runs"),
+  planRun: (input: PlanRequest) =>
+    request<Plan>("POST", "/api/v1/runs/plan", input),
+  createRun: (input: CreateRunInput) =>
+    request<CreateRunResult>("POST", "/api/v1/runs", input),
+  getRunStatus: (id: string) =>
+    request<RunStatus>("GET", `/api/v1/runs/${id}/status`),
+  stopRun: (id: string) => request<Run>("POST", `/api/v1/runs/${id}/stop`),
+  listEvents: (id: string, limit = 50) =>
+    request<RunEvent[]>("GET", `/api/v1/runs/${id}/events?limit=${limit}`),
+};

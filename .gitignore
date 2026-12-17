@@ -4,3 +4,4 @@
 .worktrees/
 *.test
 coverage.out
+web/node_modules/

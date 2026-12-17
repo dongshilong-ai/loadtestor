@@ -53,8 +53,8 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	// Static editor UI. More specific /api/v1 patterns above take precedence.
-	mux.Handle("GET /", http.FileServerFS(web.FS))
+	// Static control UI. More specific /api/v1 patterns above take precedence.
+	mux.Handle("GET /", http.FileServerFS(web.FS()))
 
 	return mux
 }
