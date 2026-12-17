@@ -1,0 +1,228 @@
+package generate
+
+import (
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"math"
+	"math/rand"
+	"sort"
+	"strconv"
+	"time"
+
+	"example.com/loadtest/internal/model"
+)
+
+type Context struct {
+	Seed  int64
+	Shard int
+	Index int64
+}
+
+type Catalog map[string]map[string]any
+
+// ApplyRule evaluates a single variation rule for the given context. It is
+// deterministic for a given (Seed, Shard, Index, Field) except for timestamp.
+// Unknown rule types or missing parameters yield nil.
+func ApplyRule(r model.Rule, ctx Context, catalog Catalog) any {
+	rng := newRNG(ctx, r.Field)
+
+	switch r.Type {
+	case "seq":
+		return applySeq(r, ctx)
+	case "int_range":
+		return applyIntRange(r, rng)
+	case "decimal_range":
+		return applyDecimalRange(r, rng)
+	case "normal":
+		return applyNormal(r, rng)
+	case "choice":
+		return applyChoice(r, rng)
+	case "weighted":
+		return applyWeighted(r, rng)
+	case "lookup":
+		return applyLookup(r, catalog)
+	case "timestamp":
+		return applyTimestamp(r)
+	default:
+		return nil
+	}
+}
+
+func newRNG(ctx Context, field string) *rand.Rand {
+	h := fnv.New64a()
+	_, _ = fmt.Fprintf(h, "%d:%d:%d:%s", ctx.Seed, ctx.Shard, ctx.Index, field)
+	return rand.New(rand.NewSource(int64(h.Sum64())))
+}
+
+func applySeq(r model.Rule, ctx Context) any {
+	prefix, ok := r.Params["prefix"].(string)
+	if !ok {
+		return nil
+	}
+	start, ok := toFloat(r.Params["start"])
+	if !ok {
+		return nil
+	}
+	step, ok := toFloat(r.Params["step"])
+	if !ok {
+		return nil
+	}
+	return prefix + strconv.FormatFloat(start+float64(ctx.Index)*step, 'f', -1, 64)
+}
+
+func applyIntRange(r model.Rule, rng *rand.Rand) any {
+	min, ok := toFloat(r.Params["min"])
+	if !ok {
+		return nil
+	}
+	max, ok := toFloat(r.Params["max"])
+	if !ok {
+		return nil
+	}
+	lo, hi := int64(math.Round(min)), int64(math.Round(max))
+	if hi < lo {
+		return nil
+	}
+	return lo + rng.Int63n(hi-lo+1)
+}
+
+func applyDecimalRange(r model.Rule, rng *rand.Rand) any {
+	min, ok := toFloat(r.Params["min"])
+	if !ok {
+		return nil
+	}
+	max, ok := toFloat(r.Params["max"])
+	if !ok {
+		return nil
+	}
+	decimals := 2
+	if d, ok := toFloat(r.Params["decimals"]); ok {
+		decimals = int(math.Round(d))
+	}
+	if max < min {
+		return nil
+	}
+	scale := math.Pow(10, float64(decimals))
+	v := math.Round((min+rng.Float64()*(max-min))*scale) / scale
+	if v < min {
+		v = min
+	}
+	if v > max {
+		v = max
+	}
+	return v
+}
+
+func applyNormal(r model.Rule, rng *rand.Rand) any {
+	mean, ok := toFloat(r.Params["mean"])
+	if !ok {
+		return nil
+	}
+	std, ok := toFloat(r.Params["std"])
+	if !ok {
+		return nil
+	}
+	return rng.NormFloat64()*std + mean
+}
+
+func applyChoice(r model.Rule, rng *rand.Rand) any {
+	values, ok := r.Params["values"].([]any)
+	if !ok || len(values) == 0 {
+		return nil
+	}
+	return values[rng.Intn(len(values))]
+}
+
+func applyWeighted(r model.Rule, rng *rand.Rand) any {
+	values, ok := r.Params["values"].(map[string]any)
+	if !ok || len(values) == 0 {
+		return nil
+	}
+
+	keys := make([]string, 0, len(values))
+	total := 0.0
+	for k, raw := range values {
+		w, ok := toFloat(raw)
+		if !ok {
+			return nil
+		}
+		keys = append(keys, k)
+		total += w
+	}
+	if total <= 0 {
+		return nil
+	}
+	sort.Strings(keys)
+
+	pick := rng.Float64() * total
+	cumulative := 0.0
+	for _, k := range keys {
+		w, _ := toFloat(values[k])
+		cumulative += w
+		if pick < cumulative {
+			return k
+		}
+	}
+	return keys[len(keys)-1]
+}
+
+func applyLookup(r model.Rule, catalog Catalog) any {
+	instrument, ok := r.Params["instrument"].(string)
+	if !ok {
+		return nil
+	}
+	field, ok := r.Params["field"].(string)
+	if !ok {
+		return nil
+	}
+	if catalog == nil {
+		return nil
+	}
+	fields, ok := catalog[instrument]
+	if !ok {
+		return nil
+	}
+	return fields[field]
+}
+
+func applyTimestamp(r model.Rule) any {
+	format := time.RFC3339Nano
+	if f, ok := r.Params["format"].(string); ok && f != "" {
+		format = f
+	}
+	return time.Now().UTC().Format(format)
+}
+
+func toFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int8:
+		return float64(n), true
+	case int16:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case uint8:
+		return float64(n), true
+	case uint16:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	}
+	return 0, false
+}
