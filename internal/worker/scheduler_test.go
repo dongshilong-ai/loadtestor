@@ -13,7 +13,29 @@ type fakeClock struct {
 
 func (c *fakeClock) Now() time.Time { return c.now }
 
-func (c *fakeClock) Sleep(d time.Duration) { c.now = c.now.Add(d) }
+func (c *fakeClock) After(d time.Duration) <-chan time.Time {
+	c.now = c.now.Add(d)
+	ch := make(chan time.Time, 1)
+	ch <- c.now
+	return ch
+}
+
+type blockingClock struct {
+	now         time.Time
+	afterCalled chan struct{}
+}
+
+func (c *blockingClock) Now() time.Time { return c.now }
+
+func (c *blockingClock) After(time.Duration) <-chan time.Time {
+	if c.afterCalled != nil {
+		select {
+		case c.afterCalled <- struct{}{}:
+		default:
+		}
+	}
+	return make(chan time.Time)
+}
 
 func TestConstantRateCount(t *testing.T) {
 	clk := &fakeClock{now: time.Unix(0, 0)}
@@ -43,6 +65,37 @@ func TestCanceledContext(t *testing.T) {
 	err := s.Wait(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err=%v, want context.Canceled", err)
+	}
+}
+
+func TestWaitCancelsDuringBlockedWait(t *testing.T) {
+	clk := &blockingClock{
+		now:         time.Unix(0, 0),
+		afterCalled: make(chan struct{}, 1),
+	}
+	s := NewScheduler(ConstantProfile(1), clk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- s.Wait(ctx) }()
+
+	select {
+	case <-clk.afterCalled:
+	case <-time.After(time.Second):
+		t.Fatal("Wait never called Clock.After")
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err=%v, want context.Canceled", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Wait did not return promptly after cancel")
 	}
 }
 

@@ -5,22 +5,29 @@ import (
 	"time"
 )
 
+// Clock abstracts time so the scheduler can be driven by a virtual clock in
+// tests. After mirrors time.After and must return a channel that becomes ready
+// once d has elapsed.
 type Clock interface {
 	Now() time.Time
-	Sleep(time.Duration)
+	After(time.Duration) <-chan time.Time
 }
 
+// RealClock is the production Clock backed by the time package.
 type RealClock struct{}
 
-func (RealClock) Now() time.Time        { return time.Now() }
-func (RealClock) Sleep(d time.Duration) { time.Sleep(d) }
+func (RealClock) Now() time.Time                         { return time.Now() }
+func (RealClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
 type Profile struct {
 	Base       float64
 	RampPerSec float64
-	Max        float64
+	// Max caps the rate returned by At. Max <= 0 means unlimited.
+	Max float64
 }
 
+// At returns the rate at the given elapsed time since the scheduler started:
+// Base + RampPerSec*elapsed, capped at Max when Max > 0 and never negative.
 func (p Profile) At(elapsed time.Duration) float64 {
 	rate := p.Base + p.RampPerSec*elapsed.Seconds()
 	if p.Max > 0 && rate > p.Max {
@@ -36,6 +43,10 @@ func ConstantProfile(rate float64) Profile {
 	return Profile{Base: rate}
 }
 
+// Scheduler is a token-bucket rate limiter driven by an injected Clock.
+//
+// A Scheduler is NOT goroutine-safe: start, last and tokens are mutable and
+// unsynchronized. It must be owned and driven by a single goroutine.
 type Scheduler struct {
 	profile Profile
 	clock   Clock
@@ -54,6 +65,10 @@ func NewScheduler(p Profile, clock Clock) *Scheduler {
 	}
 }
 
+// Wait blocks until one token is available or ctx is cancelled, in which case
+// it returns ctx.Err(). Tokens accrue at Profile.At's current rate; accrual is
+// capped at one token so idle gaps do not produce bursts. Wait is not
+// goroutine-safe; callers must serialize use of a single Scheduler.
 func (s *Scheduler) Wait(ctx context.Context) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -75,7 +90,11 @@ func (s *Scheduler) Wait(ctx context.Context) error {
 		}
 
 		if rate <= 0 {
-			s.clock.Sleep(time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-s.clock.After(time.Millisecond):
+			}
 			continue
 		}
 
@@ -84,10 +103,10 @@ func (s *Scheduler) Wait(ctx context.Context) error {
 		if wait <= 0 {
 			wait = time.Nanosecond
 		}
-		s.clock.Sleep(wait)
-
-		if err := ctx.Err(); err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.clock.After(wait):
 		}
 	}
 }
