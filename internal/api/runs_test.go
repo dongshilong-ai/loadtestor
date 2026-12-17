@@ -429,3 +429,42 @@ func TestStopRunErrors(t *testing.T) {
 		t.Fatalf("invalid status = %d, body %s", rec.Code, rec.Body)
 	}
 }
+
+func TestCreateRunZeroTotal(t *testing.T) {
+	fs := newFakeStore()
+	svc := &fakeRunService{}
+	h := NewRouterWithRuns(fs, svc)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs",
+		`{"name":"tiny","target_rate":0.5,"duration_sec":1,"worker_count":1,"endpoints":["a:1"]}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if len(fs.runs) != 0 {
+		t.Errorf("persisted %d runs, want 0", len(fs.runs))
+	}
+	if len(svc.started) != 0 {
+		t.Errorf("Start called %d times, want 0", len(svc.started))
+	}
+}
+
+func TestStopTerminalRunConflict(t *testing.T) {
+	fs := newFakeStore()
+	fs.runs[runID] = store.RunRecord{ID: runID, Name: "done", State: string(model.StateCompleted)}
+	svc := &fakeRunService{}
+	h := NewRouterWithRuns(fs, svc)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/"+runID+"/stop", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if body := decode[errorBody](t, rec); body.Error == "" {
+		t.Error("conflict response missing error message")
+	}
+	if len(svc.stopped) != 0 {
+		t.Errorf("Stop called %d times, want 0", len(svc.stopped))
+	}
+	if got := fs.runs[runID].State; got != string(model.StateCompleted) {
+		t.Errorf("state = %q, want COMPLETED", got)
+	}
+}

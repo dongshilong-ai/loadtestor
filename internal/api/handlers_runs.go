@@ -132,6 +132,11 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	total := int64(req.TargetRate * float64(req.DurationSec))
+	if total <= 0 {
+		writeError(w, http.StatusUnprocessableEntity, "run has zero total messages")
+		return
+	}
 
 	id, err := newUUID()
 	if err != nil {
@@ -155,7 +160,6 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	total := int64(rec.TargetRate * float64(rec.DurationSec))
 	shards := worker.PlanShards(total, rec.WorkerCount, rec.TargetRate, rec.Seed)
 	shardRecs := make([]store.ShardRecord, len(shards))
 	for i, s := range shards {
@@ -261,6 +265,17 @@ func (h *handlers) getRunStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// stoppableRunState reports whether a run may transition to STOPPED. Terminal
+// states must not be regressed by a late stop request.
+func stoppableRunState(state string) bool {
+	switch model.RunState(state) {
+	case model.StatePending, model.StateRunning, model.StateParsing:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *handlers) stopRun(w http.ResponseWriter, r *http.Request) {
 	id, ok := h.pathID(w, r)
 	if !ok {
@@ -270,6 +285,10 @@ func (h *handlers) stopRun(w http.ResponseWriter, r *http.Request) {
 	rec, err := h.store.GetRun(ctx, id)
 	if err != nil {
 		h.storeError(w, err)
+		return
+	}
+	if !stoppableRunState(rec.State) {
+		writeError(w, http.StatusConflict, "run cannot be stopped in state "+rec.State)
 		return
 	}
 	if h.runs != nil {
