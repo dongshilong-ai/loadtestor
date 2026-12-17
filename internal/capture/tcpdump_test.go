@@ -76,6 +76,39 @@ func TestBuildArgsErrors(t *testing.T) {
 	}
 }
 
+func TestBuildArgsInvalidEndpoints(t *testing.T) {
+	tests := []struct {
+		name      string
+		endpoints []string
+	}{
+		{name: "empty string", endpoints: []string{""}},
+		{name: "whitespace", endpoints: []string{"   "}},
+		{name: "empty host", endpoints: []string{":9000"}},
+		{name: "non-numeric port", endpoints: []string{"host:abc"}},
+		{name: "zero port", endpoints: []string{"host:0"}},
+		{name: "out-of-range port", endpoints: []string{"host:70000"}},
+		{name: "empty host among valid", endpoints: []string{"10.0.0.1:9000", ":9000"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := BuildArgs(tt.endpoints, "/tmp", 1); err == nil {
+				t.Fatalf("BuildArgs(%v) error = nil, want error", tt.endpoints)
+			}
+		})
+	}
+}
+
+func TestBuildArgsValidEndpointStillOK(t *testing.T) {
+	got, err := BuildArgs([]string{"10.0.0.1:9000"}, "/tmp", 1)
+	if err != nil {
+		t.Fatalf("BuildArgs() error = %v", err)
+	}
+	if filter := got[len(got)-1]; filter != "(host 10.0.0.1) and (port 9000)" {
+		t.Fatalf("filter = %q, want %q", filter, "(host 10.0.0.1) and (port 9000)")
+	}
+}
+
 func TestBuildArgsDedupesAndSorts(t *testing.T) {
 	got, err := BuildArgs([]string{"b:9000", "a:9000", "a:8000", "b:9000", "a:9000"}, "/tmp", 1)
 	if err != nil {

@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -23,17 +24,38 @@ func BuildArgs(endpoints []string, dir string, rotateMB int) ([]string, error) {
 
 	hostSet := make(map[string]struct{})
 	portSet := make(map[string]struct{})
-	for _, ep := range endpoints {
+	for _, raw := range endpoints {
+		ep := strings.TrimSpace(raw)
+		if ep == "" {
+			return nil, fmt.Errorf("capture: endpoint must not be empty")
+		}
+
 		host, port, err := net.SplitHostPort(ep)
 		if err != nil {
-			host, port = ep, ""
+			var addrErr *net.AddrError
+			if errors.As(err, &addrErr) && addrErr.Err == "missing port in address" {
+				host, port = ep, ""
+			} else {
+				return nil, fmt.Errorf("capture: invalid endpoint %q: %w", ep, err)
+			}
 		}
-		if host != "" {
-			hostSet[host] = struct{}{}
+		if host == "" {
+			return nil, fmt.Errorf("capture: endpoint %q has empty host", ep)
 		}
+		if port != "" {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 {
+				return nil, fmt.Errorf("capture: endpoint %q has invalid port %q", ep, port)
+			}
+		}
+
+		hostSet[host] = struct{}{}
 		if port != "" {
 			portSet[port] = struct{}{}
 		}
+	}
+	if len(hostSet) == 0 {
+		return nil, fmt.Errorf("capture: no valid hosts in endpoints")
 	}
 
 	hosts := sortedKeys(hostSet)
