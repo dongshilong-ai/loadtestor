@@ -3,7 +3,13 @@
 const state = {
   templates: [],
   mixes: [],
+  runs: [],
+  selectedRunID: "",
+  pollTimer: null,
 };
+
+const POLL_MS = 2000;
+const POLL_STATES = new Set(["RUNNING", "PARSING"]);
 
 async function api(method, path, body) {
   const opts = { method, headers: {} };
@@ -287,6 +293,7 @@ async function loadMixes() {
   list.textContent = "";
   try {
     state.mixes = (await api("GET", "/api/v1/mixes")) || [];
+    renderRunMixOptions();
     if (state.mixes.length === 0) {
       list.appendChild(emptyItem("No mixes yet."));
       return;
@@ -345,6 +352,273 @@ async function onCreateMix(ev) {
   }
 }
 
+// --- Runs ----------------------------------------------------------------
+
+function parseEndpoints(raw) {
+  return raw
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+}
+
+function shortID(id) {
+  return id ? id.slice(0, 8) : "";
+}
+
+function buildTable(columns, rows) {
+  const table = document.createElement("table");
+  table.className = "data-table";
+
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const col of columns) {
+    const th = document.createElement("th");
+    th.textContent = col.label;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const col of columns) {
+      const td = document.createElement("td");
+      const value = col.render ? col.render(row) : row[col.key];
+      if (value instanceof Node) {
+        td.appendChild(value);
+      } else {
+        td.textContent = value === undefined || value === null ? "" : String(value);
+      }
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  return table;
+}
+
+function renderRunMixOptions() {
+  const select = document.getElementById("run-mix");
+  if (!select) return;
+  const current = select.value;
+  select.textContent = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "none (no mix)";
+  select.appendChild(none);
+  for (const m of state.mixes) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.name;
+    select.appendChild(opt);
+  }
+  if (current && state.mixes.some((m) => m.id === current)) {
+    select.value = current;
+  }
+}
+
+async function onPreviewPlan(ev) {
+  ev.preventDefault();
+  const form = ev.currentTarget;
+  const errEl = document.getElementById("plan-error");
+  const summaryEl = document.getElementById("plan-summary");
+  const resultEl = document.getElementById("plan-result");
+  clear(errEl);
+  summaryEl.textContent = "";
+  resultEl.textContent = "";
+
+  const payload = {
+    target_rate: Number(form.target_rate.value),
+    duration_sec: Number(form.duration_sec.value),
+    worker_count: Number(form.worker_count.value),
+    seed: Number(form.seed.value),
+  };
+  try {
+    const plan = await api("POST", "/api/v1/runs/plan", payload);
+    summaryEl.textContent =
+      "Total " + plan.total + " messages across " + plan.worker_count + " worker(s).";
+    resultEl.appendChild(
+      buildTable(
+        [
+          { label: "id", key: "id" },
+          { label: "start_index", key: "start_index" },
+          { label: "count", key: "count" },
+          { label: "rate", key: "rate" },
+          { label: "seed", key: "seed" },
+        ],
+        plan.shards || []
+      )
+    );
+  } catch (err) {
+    showError(errEl, err);
+  }
+}
+
+async function onLaunchRun(ev) {
+  ev.preventDefault();
+  const form = ev.currentTarget;
+  const errEl = document.getElementById("run-form-error");
+  const okEl = document.getElementById("run-form-ok");
+  clear(errEl);
+  clear(okEl);
+
+  const payload = {
+    name: form.name.value.trim(),
+    target_rate: Number(form.target_rate.value),
+    duration_sec: Number(form.duration_sec.value),
+    worker_count: Number(form.worker_count.value),
+    endpoints: parseEndpoints(form.endpoints.value),
+    seed: Number(form.seed.value),
+  };
+  const mixID = document.getElementById("run-mix").value;
+  if (mixID) payload.mix_id = mixID;
+
+  try {
+    const res = await api("POST", "/api/v1/runs", payload);
+    const run = (res && res.run) || {};
+    let msg = "Run " + shortID(run.id) + " (" + run.id + ") state " + run.state;
+    if (res && res.job) msg += ", job " + res.job;
+    show(okEl, msg, false);
+    await loadRuns();
+    await selectRun(run.id);
+  } catch (err) {
+    showError(errEl, err);
+  }
+}
+
+async function loadRuns() {
+  const errEl = document.getElementById("runs-error");
+  clear(errEl);
+  try {
+    state.runs = (await api("GET", "/api/v1/runs")) || [];
+    renderRuns();
+  } catch (err) {
+    showError(errEl, err);
+  }
+}
+
+function renderRuns() {
+  const container = document.getElementById("runs-list");
+  container.textContent = "";
+  if (state.runs.length === 0) {
+    const p = document.createElement("p");
+    p.className = "meta";
+    p.textContent = "No runs yet.";
+    container.appendChild(p);
+    return;
+  }
+
+  const table = buildTable(
+    [
+      { label: "id", render: (r) => shortID(r.id) },
+      { label: "name", key: "name" },
+      { label: "state", key: "state" },
+      { label: "target_rate", key: "target_rate" },
+      { label: "duration_sec", key: "duration_sec" },
+      { label: "worker_count", key: "worker_count" },
+      { label: "seed", key: "seed" },
+      {
+        label: "",
+        render: (r) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary";
+          btn.textContent = "Select";
+          btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            selectRun(r.id);
+          });
+          return btn;
+        },
+      },
+    ],
+    state.runs
+  );
+
+  const bodyRows = table.querySelectorAll("tbody tr");
+  bodyRows.forEach((tr, i) => {
+    const run = state.runs[i];
+    tr.classList.add("clickable");
+    if (run.id === state.selectedRunID) tr.classList.add("selected");
+    tr.addEventListener("click", () => selectRun(run.id));
+  });
+
+  container.appendChild(table);
+}
+
+function stopPolling() {
+  if (state.pollTimer !== null) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
+async function selectRun(id) {
+  if (!id) return;
+  stopPolling();
+  state.selectedRunID = id;
+  renderRuns();
+  document.getElementById("stop-run").disabled = false;
+  clear(document.getElementById("status-error"));
+  await loadStatus();
+}
+
+async function loadStatus() {
+  const id = state.selectedRunID;
+  if (!id) return;
+  const errEl = document.getElementById("status-error");
+  clear(errEl);
+  try {
+    const st = await api("GET", "/api/v1/runs/" + id + "/status");
+    if (state.selectedRunID !== id) return;
+    renderStatus(st);
+    if (POLL_STATES.has(st.state)) {
+      stopPolling();
+      state.pollTimer = setTimeout(loadStatus, POLL_MS);
+    } else {
+      stopPolling();
+    }
+  } catch (err) {
+    if (state.selectedRunID !== id) return;
+    showError(errEl, err);
+    stopPolling();
+  }
+}
+
+function renderStatus(st) {
+  document.getElementById("status-summary").textContent =
+    "State " + st.state + " · total messages " + st.total_messages;
+  const container = document.getElementById("status-shards");
+  container.textContent = "";
+  container.appendChild(
+    buildTable(
+      [
+        { label: "id", key: "id" },
+        { label: "start_index", key: "start_index" },
+        { label: "count", key: "count" },
+        { label: "rate", key: "rate" },
+        { label: "state", key: "state" },
+      ],
+      st.shards || []
+    )
+  );
+}
+
+async function onStopRun() {
+  const id = state.selectedRunID;
+  if (!id) return;
+  const errEl = document.getElementById("status-error");
+  clear(errEl);
+  try {
+    await api("POST", "/api/v1/runs/" + id + "/stop");
+    await loadStatus();
+    await loadRuns();
+  } catch (err) {
+    showError(errEl, err);
+  }
+}
+
 // --- Helpers / wiring ----------------------------------------------------
 
 function emptyItem(text) {
@@ -362,10 +636,16 @@ async function init() {
   document.getElementById("refresh-mixes").addEventListener("click", loadMixes);
   document.getElementById("add-mix-item").addEventListener("click", addMixItemRow);
   document.getElementById("mix-form").addEventListener("submit", onCreateMix);
+  document.getElementById("plan-form").addEventListener("submit", onPreviewPlan);
+  document.getElementById("run-form").addEventListener("submit", onLaunchRun);
+  document.getElementById("refresh-runs").addEventListener("click", loadRuns);
+  document.getElementById("stop-run").addEventListener("click", onStopRun);
 
   addMixItemRow();
+  renderRunMixOptions();
   await loadTemplates();
   await loadMixes();
+  await loadRuns();
 }
 
 document.addEventListener("DOMContentLoaded", init);

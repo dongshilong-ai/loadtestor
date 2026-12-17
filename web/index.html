@@ -9,6 +9,12 @@
 <body>
   <header>
     <h1>LoadTest Editor</h1>
+    <nav>
+      <a href="#templates-section">Templates</a>
+      <a href="#rules-section">Rules</a>
+      <a href="#mixes-section">Mixes</a>
+      <a href="#runs">Runs</a>
+    </nav>
   </header>
 
   <main>
@@ -91,6 +97,69 @@
       </form>
       <div id="mix-form-error" class="error" hidden></div>
       <div id="mix-form-ok" class="ok" hidden></div>
+    </section>
+
+    <section id="runs">
+      <h2>Runs</h2>
+
+      <h3>Plan preview</h3>
+      <form id="plan-form">
+        <label>Target rate
+          <input name="target_rate" type="number" min="0" step="any" value="10" required>
+        </label>
+        <label>Duration (sec)
+          <input name="duration_sec" type="number" min="1" step="1" value="10" required>
+        </label>
+        <label>Workers
+          <input name="worker_count" type="number" min="1" step="1" value="2" required>
+        </label>
+        <label>Seed
+          <input name="seed" type="number" step="1" value="0">
+        </label>
+        <button type="submit">Preview Plan</button>
+      </form>
+      <div id="plan-error" class="error" hidden></div>
+      <div id="plan-summary" class="meta"></div>
+      <div id="plan-result" class="table-wrap"></div>
+
+      <h3>Launch run</h3>
+      <form id="run-form">
+        <label>Name
+          <input name="name" required placeholder="smoke-1">
+        </label>
+        <label>Mix
+          <select id="run-mix" name="mix_id"></select>
+        </label>
+        <label>Target rate
+          <input name="target_rate" type="number" min="0" step="any" value="10" required>
+        </label>
+        <label>Duration (sec)
+          <input name="duration_sec" type="number" min="1" step="1" value="10" required>
+        </label>
+        <label>Workers
+          <input name="worker_count" type="number" min="1" step="1" value="2" required>
+        </label>
+        <label>Endpoints (comma or newline separated)
+          <textarea name="endpoints" rows="2" placeholder="127.0.0.1:9000, 127.0.0.1:9001" required></textarea>
+        </label>
+        <label>Seed
+          <input name="seed" type="number" step="1" value="0">
+        </label>
+        <button type="submit">Launch Run</button>
+      </form>
+      <div id="run-form-error" class="error" hidden></div>
+      <div id="run-form-ok" class="ok" hidden></div>
+
+      <h3>Runs</h3>
+      <button id="refresh-runs" type="button">Refresh</button>
+      <div id="runs-error" class="error" hidden></div>
+      <div id="runs-list" class="table-wrap"></div>
+
+      <h3>Run status</h3>
+      <div id="status-error" class="error" hidden></div>
+      <div id="status-summary" class="meta"></div>
+      <div id="status-shards" class="table-wrap"></div>
+      <button id="stop-run" type="button" class="secondary" disabled>Stop</button>
     </section>
   </main>
 

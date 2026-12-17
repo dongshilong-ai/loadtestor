@@ -33,6 +33,33 @@ func TestStaticAppJS(t *testing.T) {
 	}
 }
 
+func TestStaticRunsUI(t *testing.T) {
+	h := NewRouter(newFakeStore())
+
+	index := do(t, h, http.MethodGet, "/", "")
+	if index.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, body %s", index.Code, index.Body)
+	}
+	html := index.Body.String()
+	if !strings.Contains(html, `id="runs"`) {
+		t.Fatalf("index is missing the Runs section: %q", html)
+	}
+	if !strings.Contains(html, ">Runs<") {
+		t.Fatalf("index is missing the Runs nav/label: %q", html)
+	}
+
+	js := do(t, h, http.MethodGet, "/app.js", "")
+	if js.Code != http.StatusOK {
+		t.Fatalf("GET /app.js status = %d, body %s", js.Code, js.Body)
+	}
+	script := js.Body.String()
+	for _, want := range []string{"/api/v1/runs/plan", "/api/v1/runs"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("app.js is missing %q", want)
+		}
+	}
+}
+
 func TestStaticAPIRoutesStillWork(t *testing.T) {
 	h := NewRouter(newFakeStore())
 
