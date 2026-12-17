@@ -40,20 +40,19 @@ interface**, turnaround uses a **single clock — no cross-host skew**.
    +---------------------- Backend Orchestrator (separate) -------------------+
    |  provision / tear down worker pods   •   inject user, endpoints, creds  |
    |  watch Job/Pod status + worker heartbeats   •   report / reconcile      |
-   +--------+--------------------------------------------+-------------------+
-            | k8s API                                    ^ watch / poll
-            | create/delete Job; ConfigMap + Secret      | Job/Pod conditions,
-            v                                            | run_events (progress)
-   +-------------------------- Run = Job (N worker pods) -+-------------------+
+   +--------+---------------------------------------------+-------------------+
+            | k8s API: create/delete Job, CM, Secret      ^ watch/poll status
+            v                                             | + run_events
+   +-------------------------- Run = Job (N worker pods) --+------------------+
    |  Pod i                                                                   |
    |    [ Load Worker ]  user + endpoint + credentials (Secret/ConfigMap)     |
    |         | sends FIX / LME-binary orders                                  |
    |         v                                                                |
    |    gateway endpoint(s)                                                   |
-   |    [ tcpdump sidecar ] --pcap--> /captures -----------+                  |
-   +-------------------------------------------------------|------------------+
-                                                           | RWX PVC
-   +---------------------- Parse / Ingest (wave, batch) <--+------------------+
+   |    [ tcpdump sidecar ] --pcap--> /captures ----------+                   |
+   +------------------------------------------------------|-------------------+
+                                                          | RWX PVC
+   +--------------------- Parse / Ingest (wave, batch) <--+-------------------+
    |  pcap -> FIX/binary decode -> correlate -> turnaround deltas             |
    |       -> Parquet (records) + HDR histograms -> PostgreSQL aggregates     |
    |       -> delete consumed pcap segments                                   |
