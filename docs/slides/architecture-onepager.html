@@ -1,0 +1,185 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root{
+    --blue:#2563eb; --purple:#7c3aed; --ink:#0f172a; --muted:#5b6478;
+    --line:#e2e8f0; --bg:#f4f6fb; --card:#ffffff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink)}
+  @page{size:1280px 720px;margin:0}
+  .slide{
+    width:1280px;height:720px;overflow:hidden;position:relative;
+    background:
+      radial-gradient(1000px 420px at 84% -14%, rgba(124,58,237,.13), transparent 60%),
+      radial-gradient(900px 420px at -8% 114%, rgba(37,99,235,.13), transparent 55%),
+      var(--bg);
+    padding:34px 54px 30px;display:flex;flex-direction:column;
+  }
+  .eyebrow{font-size:11px;letter-spacing:2.4px;text-transform:uppercase;color:var(--blue);font-weight:800}
+  h1{font-size:31px;line-height:1.08;letter-spacing:-.6px;margin-top:7px}
+  .sub{font-size:13px;color:var(--muted);margin-top:7px;max-width:1040px;line-height:1.4}
+
+  .main{display:flex;align-items:stretch;flex:1;margin-top:14px;min-height:0}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 15px;box-shadow:0 8px 22px rgba(15,23,42,.06);display:flex;flex-direction:column}
+  .card.ui,.card.sut{width:230px}
+  .cardhead{display:flex;align-items:center;gap:9px}
+  .badge{flex:0 0 24px;width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--purple));color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .card h3{font-size:15.5px;letter-spacing:-.2px;line-height:1.15}
+  .card .kicker{font-size:10.5px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:var(--purple);margin-top:3px}
+  ul{list-style:none;margin-top:11px;display:flex;flex-direction:column;gap:6px}
+  li{font-size:11.5px;color:var(--muted);line-height:1.38;padding-left:13px;position:relative}
+  li:before{content:"";position:absolute;left:0;top:6px;width:5px;height:5px;border-radius:50%;background:#c7d2fe}
+
+  .harrow{width:58px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;color:#64748b;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;text-align:center;line-height:1.2}
+  .harrow .glyph{font-size:22px;color:#94a3b8;line-height:1}
+
+  .k8s{flex:1;background:linear-gradient(180deg,#eef2ff,#f8f5ff);border:1.5px solid #c7d2fe;border-radius:18px;padding:12px 14px;display:flex;flex-direction:column;box-shadow:0 8px 22px rgba(37,99,235,.08)}
+  .k8s-head{display:flex;align-items:center;gap:9px}
+  .k8s-head h3{font-size:15px}
+  .k8s-head .kicker{font-size:10.5px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:#4338ca}
+  .k8sinner{display:flex;gap:0;flex:1;margin-top:10px;align-items:stretch;min-height:0}
+  .node{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 12px;box-shadow:0 4px 12px rgba(15,23,42,.05);display:flex;flex-direction:column}
+  .node.orch{width:45%}
+  .node.workers{flex:1}
+  .node h4{font-size:13.5px;letter-spacing:-.1px}
+  .node .kicker{font-size:10px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:var(--purple);margin-top:2px}
+  .varrow{width:44px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;color:#64748b;font-size:8.5px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;text-align:center;line-height:1.15}
+  .varrow .glyph{font-size:18px;color:#94a3b8}
+  .mini-row{display:flex;gap:5px;margin-top:8px;flex-wrap:wrap}
+  .mini{font-size:9.5px;font-weight:800;color:#3730a3;background:#eef2ff;border:1px solid #dbe3ff;border-radius:7px;padding:3px 7px}
+  .pv{margin-top:9px;background:#e0e7ff;border:1px dashed #a5b4fc;border-radius:9px;padding:6px 10px;font-size:10px;font-weight:800;color:#3730a3;text-align:center;letter-spacing:.2px}
+  .pods{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .pod{flex:1;min-width:120px;background:#fff;border:1px solid var(--line);border-radius:9px;padding:6px 9px;box-shadow:0 3px 8px rgba(15,23,42,.04)}
+  .pod b{display:block;font-size:10px}
+  .pod span{font-size:9px;color:var(--muted)}
+
+  .feedback{margin-top:13px;background:#0f172a;color:#e2e8f0;border-radius:14px;padding:10px 16px;display:flex;align-items:center;gap:9px;flex-wrap:wrap;box-shadow:0 10px 24px rgba(15,23,42,.18)}
+  .feedback .flabel{font-size:9.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#93c5fd}
+  .fstep{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 10px;font-size:10.5px;font-weight:700;white-space:nowrap}
+  .farrow{color:#94a3b8;font-size:13px}
+  .feedback .spacer{flex:1}
+  .feedback .note{font-size:10px;color:#94a3b8;letter-spacing:.2px}
+  .footer{position:absolute;left:54px;bottom:10px;font-size:10px;color:#94a3b8}
+  .pagenum{position:absolute;right:44px;bottom:10px;font-size:10px;color:#94a3b8;letter-spacing:1px}
+  .pills{position:absolute;top:36px;right:54px;display:flex;gap:8px}
+  .pills span{font-size:10.5px;font-weight:800;color:#1d4ed8;background:#e8eefc;padding:5px 10px;border-radius:999px;letter-spacing:.2px}
+</style>
+</head>
+<body>
+  <section class="slide">
+    <div class="eyebrow">Load &amp; Performance Testing · FIX + LME Binary</div>
+    <h1>Core Architecture — Test Definition to Turnaround Results</h1>
+    <p class="sub">Generate real orders, capture the wire, and reconstruct FIX/BIN turnaround from packet timestamps — without per-message application telemetry.</p>
+    <div class="pills"><span>300M/day target</span><span>1B/day ceiling</span></div>
+
+    <div class="main">
+      <!-- 1 UI -->
+      <div class="card ui">
+        <div class="cardhead">
+          <div class="badge">1</div>
+          <div>
+            <h3>Web UI</h3>
+            <div class="kicker">Test definition &amp; reporting</div>
+          </div>
+        </div>
+        <ul>
+          <li>Plans: weighted template mixes</li>
+          <li>Templates &amp; field rules</li>
+          <li>Runs: target · workers · rate</li>
+          <li>Live status + FIX/BIN results</li>
+        </ul>
+      </div>
+
+      <div class="harrow"><div>launch</div><div class="glyph">→</div><div>status</div></div>
+
+      <!-- 2 Kubernetes cluster -->
+      <div class="k8s">
+        <div class="k8s-head">
+          <div class="badge">2</div>
+          <div>
+            <h3>Kubernetes cluster</h3>
+            <div class="kicker">computing</div>
+          </div>
+        </div>
+
+        <div class="k8sinner">
+          <!-- 3 orchestrator -->
+          <div class="node orch">
+            <div class="cardhead" style="gap:7px">
+              <div class="badge" style="flex-basis:20px;width:20px;height:20px;font-size:10.5px">3</div>
+              <div><h4>Backend orchestrator</h4><div class="kicker">spin up / down workers</div></div>
+            </div>
+            <ul>
+              <li>Provision &amp; delete worker Jobs</li>
+              <li>Inject user · endpoint · credentials</li>
+              <li>Watch pod status &amp; heartbeats</li>
+              <li>RBAC · per-run ServiceAccount</li>
+            </ul>
+          </div>
+
+          <div class="varrow"><div class="glyph">⟷</div><div>create</div><div>status</div></div>
+
+          <!-- 4 workers -->
+          <div class="node workers">
+            <div class="cardhead" style="gap:7px">
+              <div class="badge" style="flex-basis:20px;width:20px;height:20px;font-size:10.5px">4</div>
+              <div><h4>Workers</h4><div class="kicker">send traffic + capture</div></div>
+            </div>
+            <ul>
+              <li>Claim unprocessed slices (plan · user · endpoint)</li>
+              <li>Send FIX / BIN orders at the run rate</li>
+              <li>tcpdump sidecar → pcap</li>
+              <li>Exit when slices are drained</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="pods">
+          <div class="pod"><b>Worker pod 1</b><span>worker + tcpdump</span></div>
+          <div class="pod"><b>Worker pod 2</b><span>worker + tcpdump</span></div>
+          <div class="pod"><b>… pod N</b><span>worker + tcpdump</span></div>
+        </div>
+
+        <div class="pv">Shared PV (RWX) · pcap + Parquet</div>
+      </div>
+
+      <div class="harrow"><div>orders</div><div class="glyph">⇄</div><div>acks / trades</div></div>
+
+      <!-- 5 SUT -->
+      <div class="card sut">
+        <div class="cardhead">
+          <div class="badge">5</div>
+          <div>
+            <h3>SUT</h3>
+            <div class="kicker">gateway endpoints</div>
+          </div>
+        </div>
+        <ul>
+          <li>FIX order gateway</li>
+          <li>LME proprietary binary (BIN) gateway</li>
+          <li>Orders in · acks &amp; trades out</li>
+          <li>Ack / trade timing captured on the wire</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- feedback loop -->
+    <div class="feedback">
+      <span class="flabel">Capture → report</span>
+      <span class="fstep">pcap on PV</span><span class="farrow">→</span>
+      <span class="fstep">Parse / correlate</span><span class="farrow">→</span>
+      <span class="fstep">FIX / BIN stats (PG)</span><span class="farrow">→</span>
+      <span class="fstep">UI reporting</span>
+      <span class="spacer"></span>
+      <span class="note">single clock per pod · deterministic · bounded storage (wave parse)</span>
+    </div>
+
+    <div class="footer">LoadTest · core idea</div>
+    <div class="pagenum">1 / 1</div>
+  </section>
+</body>
+</html>
