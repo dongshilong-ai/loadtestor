@@ -46,6 +46,7 @@ type createRunRequest struct {
 	TargetMessages int64    `json:"target_messages"`
 	TargetRate     float64  `json:"target_rate"`
 	DurationSec    int      `json:"duration_sec"`
+	RatePerWorker  float64  `json:"rate_per_worker"`
 	WorkerCount    int      `json:"worker_count"`
 	Endpoints      []string `json:"endpoints"`
 	Seed           int64    `json:"seed"`
@@ -289,6 +290,7 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 	var rate float64
 	var duration int
 	var total int64
+	ratePerWorker := req.RatePerWorker
 	if req.TargetMessages > 0 {
 		if planID == "" {
 			writeError(w, http.StatusBadRequest, "plan_id is required for target_messages runs")
@@ -306,12 +308,10 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "endpoints are required")
 			return
 		}
-		plan, err := h.store.GetMix(ctx, planID)
-		if err != nil {
+		if _, err := h.store.GetMix(ctx, planID); err != nil {
 			h.storeError(w, err)
 			return
 		}
-		ratePerWorker := plan.RatePerWorker
 		if ratePerWorker <= 0 {
 			ratePerWorker = defaultRatePerWorker
 		}
@@ -329,6 +329,12 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		if msg := validateCreateRun(req); msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
+		}
+		if ratePerWorker <= 0 && req.WorkerCount > 0 {
+			ratePerWorker = req.TargetRate / float64(req.WorkerCount)
+		}
+		if ratePerWorker <= 0 {
+			ratePerWorker = defaultRatePerWorker
 		}
 		rate = req.TargetRate
 		duration = req.DurationSec
@@ -351,6 +357,7 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		TargetRate:     rate,
 		TargetMessages: total,
 		DurationSec:    duration,
+		RatePerWorker:  ratePerWorker,
 		WorkerCount:    req.WorkerCount,
 		Endpoints:      req.Endpoints,
 		Seed:           req.Seed,

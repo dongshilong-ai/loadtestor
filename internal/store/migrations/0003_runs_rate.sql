@@ -1,0 +1,1 @@
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS rate_per_worker numeric NOT NULL DEFAULT 500;

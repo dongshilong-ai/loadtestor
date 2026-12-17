@@ -18,6 +18,7 @@ type RunRecord struct {
 	TargetRate     float64    `json:"target_rate"`
 	TargetMessages int64      `json:"target_messages"`
 	DurationSec    int        `json:"duration_sec"`
+	RatePerWorker  float64    `json:"rate_per_worker"`
 	WorkerCount    int        `json:"worker_count"`
 	Endpoints      []string   `json:"endpoints"`
 	Seed           int64      `json:"seed"`
@@ -40,9 +41,9 @@ func (db *DB) CreateRun(ctx context.Context, r RunRecord) error {
 		return fmt.Errorf("marshal run endpoints: %w", err)
 	}
 	_, err = db.Pool.Exec(ctx, `
-		INSERT INTO runs(id,name,mix_id,target_rate,target_messages,duration_sec,worker_count,endpoints,seed,state)
-		VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8::jsonb,$9,$10)`,
-		r.ID, r.Name, r.MixID, r.TargetRate, r.TargetMessages, r.DurationSec, r.WorkerCount,
+		INSERT INTO runs(id,name,mix_id,target_rate,target_messages,duration_sec,rate_per_worker,worker_count,endpoints,seed,state)
+		VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9::jsonb,$10,$11)`,
+		r.ID, r.Name, r.MixID, r.TargetRate, r.TargetMessages, r.DurationSec, r.RatePerWorker, r.WorkerCount,
 		string(endpoints), r.Seed, r.State)
 	if err != nil {
 		return fmt.Errorf("insert run %s: %w", r.ID, err)
@@ -55,10 +56,10 @@ func (db *DB) GetRun(ctx context.Context, id string) (RunRecord, error) {
 	var endpoints []byte
 	var startedAt, finishedAt pgtype.Timestamptz
 	err := db.Pool.QueryRow(ctx, `
-		SELECT id::text,name,COALESCE(mix_id::text,''),target_rate,target_messages,duration_sec,worker_count,endpoints,seed,state,started_at,finished_at
+		SELECT id::text,name,COALESCE(mix_id::text,''),target_rate,target_messages,duration_sec,rate_per_worker,worker_count,endpoints,seed,state,started_at,finished_at
 		FROM runs WHERE id=$1`, id).
-		Scan(&r.ID, &r.Name, &r.MixID, &r.TargetRate, &r.TargetMessages, &r.DurationSec, &r.WorkerCount,
-			&endpoints, &r.Seed, &r.State, &startedAt, &finishedAt)
+		Scan(&r.ID, &r.Name, &r.MixID, &r.TargetRate, &r.TargetMessages, &r.DurationSec, &r.RatePerWorker,
+			&r.WorkerCount, &endpoints, &r.Seed, &r.State, &startedAt, &finishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RunRecord{}, ErrNotFound
 	}
@@ -75,7 +76,7 @@ func (db *DB) GetRun(ctx context.Context, id string) (RunRecord, error) {
 
 func (db *DB) ListRuns(ctx context.Context) ([]RunRecord, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id::text,name,COALESCE(mix_id::text,''),target_rate,target_messages,duration_sec,worker_count,endpoints,seed,state,started_at,finished_at
+		SELECT id::text,name,COALESCE(mix_id::text,''),target_rate,target_messages,duration_sec,rate_per_worker,worker_count,endpoints,seed,state,started_at,finished_at
 		FROM runs ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
@@ -88,7 +89,7 @@ func (db *DB) ListRuns(ctx context.Context) ([]RunRecord, error) {
 		var endpoints []byte
 		var startedAt, finishedAt pgtype.Timestamptz
 		if err := rows.Scan(&r.ID, &r.Name, &r.MixID, &r.TargetRate, &r.TargetMessages, &r.DurationSec,
-			&r.WorkerCount, &endpoints, &r.Seed, &r.State, &startedAt, &finishedAt); err != nil {
+			&r.RatePerWorker, &r.WorkerCount, &endpoints, &r.Seed, &r.State, &startedAt, &finishedAt); err != nil {
 			return nil, fmt.Errorf("scan run: %w", err)
 		}
 		r.StartedAt = timePtr(startedAt)

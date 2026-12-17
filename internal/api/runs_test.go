@@ -275,6 +275,96 @@ func TestCreateRunWithService(t *testing.T) {
 	}
 }
 
+func seedPlanForRun(fs *fakeStore, planRate float64) {
+	fs.mixes[mixID] = store.MixRecord{
+		ID:            mixID,
+		Name:          "plan",
+		Items:         []model.MixItem{{TemplateID: tmplID, Weight: 1}},
+		RatePerWorker: planRate,
+	}
+}
+
+func TestCreateRunTargetMessagesUsesRequestRatePerWorker(t *testing.T) {
+	fs := newFakeStore()
+	seedPlanForRun(fs, 999) // plan rate must be ignored
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+
+	got := createRun(t, h, `{"name":"bulk","plan_id":"`+mixID+`","target_messages":100000,`+
+		`"worker_count":4,"rate_per_worker":250,"endpoints":["a:1"],"seed":1}`)
+	if got.Run.TargetRate != 1000 {
+		t.Errorf("target_rate = %v, want 1000", got.Run.TargetRate)
+	}
+	if got.Run.DurationSec != 100 {
+		t.Errorf("duration_sec = %d, want 100", got.Run.DurationSec)
+	}
+	if got.Run.RatePerWorker != 250 {
+		t.Errorf("rate_per_worker = %v, want 250", got.Run.RatePerWorker)
+	}
+	if got.Run.TargetMessages != 100000 {
+		t.Errorf("target_messages = %d, want 100000", got.Run.TargetMessages)
+	}
+	var sum int64
+	for _, s := range fs.shards[got.Run.ID] {
+		sum += s.Count
+	}
+	if sum != 100000 {
+		t.Errorf("shard counts sum = %d, want 100000", sum)
+	}
+}
+
+func TestCreateRunTargetMessagesDefaultsRatePerWorker(t *testing.T) {
+	fs := newFakeStore()
+	seedPlanForRun(fs, 999) // plan rate must be ignored
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+
+	got := createRun(t, h, `{"name":"bulk","plan_id":"`+mixID+`","target_messages":100000,`+
+		`"worker_count":4,"endpoints":["a:1"],"seed":1}`)
+	if got.Run.RatePerWorker != 500 {
+		t.Errorf("rate_per_worker = %v, want 500", got.Run.RatePerWorker)
+	}
+	if got.Run.TargetRate != 2000 {
+		t.Errorf("target_rate = %v, want 2000", got.Run.TargetRate)
+	}
+	if got.Run.DurationSec != 50 {
+		t.Errorf("duration_sec = %d, want 50", got.Run.DurationSec)
+	}
+}
+
+func TestRunViewsIncludeRatePerWorker(t *testing.T) {
+	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
+	h := NewRouterWithRuns(fs, &fakeRunService{})
+	created := createRun(t, h, `{"name":"bulk","plan_id":"`+mixID+`","target_messages":10000,`+
+		`"worker_count":2,"rate_per_worker":250,"endpoints":["a:1"],"seed":1}`)
+
+	listRec := do(t, h, http.MethodGet, "/api/v1/runs", "")
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, body %s", listRec.Code, listRec.Body)
+	}
+	list := decode[[]store.RunRecord](t, listRec)
+	found := false
+	for _, r := range list {
+		if r.ID == created.Run.ID {
+			found = true
+			if r.RatePerWorker != 250 {
+				t.Errorf("list rate_per_worker = %v, want 250", r.RatePerWorker)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("created run %q missing from list", created.Run.ID)
+	}
+
+	getRec := do(t, h, http.MethodGet, "/api/v1/runs/"+created.Run.ID, "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, body %s", getRec.Code, getRec.Body)
+	}
+	got := decode[getRunResp](t, getRec)
+	if got.Run.RatePerWorker != 250 {
+		t.Errorf("get rate_per_worker = %v, want 250", got.Run.RatePerWorker)
+	}
+}
+
 func TestCreateRunValidation(t *testing.T) {
 	fs := newFakeStore()
 	svc := &fakeRunService{}

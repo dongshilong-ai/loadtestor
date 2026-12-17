@@ -9,9 +9,8 @@ import (
 )
 
 type planRequest struct {
-	Name          string          `json:"name"`
-	RatePerWorker float64         `json:"rate_per_worker"`
-	Items         []model.MixItem `json:"items"`
+	Name  string          `json:"name"`
+	Items []model.MixItem `json:"items"`
 }
 
 const defaultRatePerWorker = 500
@@ -22,9 +21,6 @@ func validatePlan(req planRequest) string {
 	}
 	if len(req.Items) == 0 {
 		return "items are required"
-	}
-	if req.RatePerWorker < 0 {
-		return "rate_per_worker must be non-negative"
 	}
 	for _, it := range req.Items {
 		if it.Weight < 0 {
@@ -67,9 +63,6 @@ func (h *handlers) createPlan(w http.ResponseWriter, r *http.Request) {
 	if !h.planTemplatesExist(w, r, req.Items) {
 		return
 	}
-	if req.RatePerWorker == 0 {
-		req.RatePerWorker = defaultRatePerWorker
-	}
 	id, err := newUUID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -79,7 +72,7 @@ func (h *handlers) createPlan(w http.ResponseWriter, r *http.Request) {
 		ID:            id,
 		Name:          req.Name,
 		Items:         req.Items,
-		RatePerWorker: req.RatePerWorker,
+		RatePerWorker: defaultRatePerWorker,
 	}
 	if err := h.store.CreateMix(r.Context(), plan); err != nil {
 		h.storeError(w, err)
@@ -129,14 +122,11 @@ func (h *handlers) updatePlan(w http.ResponseWriter, r *http.Request) {
 	if !h.planTemplatesExist(w, r, req.Items) {
 		return
 	}
-	if req.RatePerWorker == 0 {
-		req.RatePerWorker = defaultRatePerWorker
-	}
 	plan := store.MixRecord{
 		ID:            id,
 		Name:          req.Name,
 		Items:         req.Items,
-		RatePerWorker: req.RatePerWorker,
+		RatePerWorker: defaultRatePerWorker,
 	}
 	if err := h.store.UpdateMix(r.Context(), plan); err != nil {
 		h.storeError(w, err)

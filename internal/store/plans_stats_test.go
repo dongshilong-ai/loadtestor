@@ -45,6 +45,54 @@ func TestMixRatePerWorkerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRunRatePerWorkerRoundTrip(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	run := RunRecord{
+		ID:             randomUUID(t),
+		Name:           "rated",
+		TargetMessages: 100000,
+		TargetRate:     1000,
+		DurationSec:    100,
+		RatePerWorker:  250,
+		WorkerCount:    4,
+		Endpoints:      []string{"a:1"},
+		Seed:           7,
+		State:          "PENDING",
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM runs WHERE id=$1`, run.ID)
+	})
+	if err := db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RatePerWorker != 250 {
+		t.Fatalf("get rate_per_worker = %v, want 250", got.RatePerWorker)
+	}
+
+	list, err := db.ListRuns(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range list {
+		if r.ID == run.ID {
+			found = true
+			if r.RatePerWorker != 250 {
+				t.Fatalf("list rate_per_worker = %v, want 250", r.RatePerWorker)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("created run missing from list")
+	}
+}
+
 func TestRunTargetMessagesAndTimestamps(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()

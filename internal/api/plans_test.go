@@ -53,7 +53,7 @@ func TestPlanCRUD(t *testing.T) {
 		t.Fatalf("update status = %d, body %s", rec.Code, rec.Body)
 	}
 	got = decode[store.MixRecord](t, rec)
-	if got.Name != "renamed" || got.RatePerWorker != 1000 || len(got.Items) != 1 {
+	if got.Name != "renamed" || got.RatePerWorker != 500 || len(got.Items) != 1 {
 		t.Fatalf("updated = %+v", got)
 	}
 
@@ -74,6 +74,26 @@ func TestPlanCRUD(t *testing.T) {
 	}
 }
 
+func TestPlanCreateIgnoresRatePerWorker(t *testing.T) {
+	fs := newFakeStore()
+	seedTemplate(fs, tmplID)
+	h := NewRouter(fs)
+
+	for _, body := range []string{
+		`{"name":"explicit","rate_per_worker":999,"items":[{"template_id":"` + tmplID + `","weight":1}]}`,
+		`{"name":"negative","rate_per_worker":-5,"items":[{"template_id":"` + tmplID + `","weight":1}]}`,
+		`{"name":"omitted","items":[{"template_id":"` + tmplID + `","weight":1}]}`,
+	} {
+		rec := do(t, h, http.MethodPost, "/api/v1/plans", body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("body %s status = %d, body %s", body, rec.Code, rec.Body)
+		}
+		if got := decode[store.MixRecord](t, rec); got.RatePerWorker != 500 {
+			t.Fatalf("body %s rate_per_worker = %v, want 500", body, got.RatePerWorker)
+		}
+	}
+}
+
 func TestPlanValidation(t *testing.T) {
 	fs := newFakeStore()
 	seedTemplate(fs, tmplID)
@@ -83,7 +103,6 @@ func TestPlanValidation(t *testing.T) {
 		`{"items":[{"template_id":"` + tmplID + `","weight":1}]}`,
 		`{"name":"p","items":[]}`,
 		`{"name":"p","items":[{"template_id":"` + tmplID + `","weight":-1}]}`,
-		`{"name":"p","rate_per_worker":-5,"items":[{"template_id":"` + tmplID + `","weight":1}]}`,
 	} {
 		rec := do(t, h, http.MethodPost, "/api/v1/plans", body)
 		if rec.Code != http.StatusBadRequest {
