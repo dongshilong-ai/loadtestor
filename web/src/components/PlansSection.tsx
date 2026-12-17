@@ -57,14 +57,12 @@ function PlanEditorDialog({
 }) {
   const keyRef = useRef(0);
   const [name, setName] = useState("");
-  const [rate, setRate] = useState("500");
   const [rows, setRows] = useState<ItemRow[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setName(plan?.name ?? "");
-    setRate(String(plan?.rate_per_worker ?? 500));
     const firstTemplate = templates[0]?.id ?? "";
     if (plan && plan.items.length > 0) {
       setRows(
@@ -114,12 +112,10 @@ function PlanEditorDialog({
       notify("Add at least one template", "error");
       return;
     }
-    const rateNum = Number(rate);
     setSubmitting(true);
     try {
       const payload = {
         name: name.trim(),
-        rate_per_worker: Number.isFinite(rateNum) && rateNum > 0 ? rateNum : 500,
         items,
       };
       const saved = plan ? await api.updatePlan(plan.id, payload) : await api.createPlan(payload);
@@ -138,30 +134,14 @@ function PlanEditorDialog({
         <DialogTitle>{plan ? "Edit plan" : "New plan"}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <Box
-              sx={{
-                display: "grid",
-                gap: 2,
-                gridTemplateColumns: { xs: "1fr", sm: "2fr 1fr" },
-              }}
-            >
-              <TextField
-                label="Name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                size="small"
-                required
-              />
-              <TextField
-                label="Rate per worker"
-                type="number"
-                value={rate}
-                onChange={(event) => setRate(event.target.value)}
-                size="small"
-                inputProps={{ min: 1, step: 1 }}
-                helperText="messages / second / worker"
-              />
-            </Box>
+            <TextField
+              label="Name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              size="small"
+              required
+              fullWidth
+            />
 
             <Typography variant="subtitle2" fontWeight={700}>
               Template mix
@@ -377,7 +357,7 @@ export default function PlansSection({
       <SectionHeader
         icon={<AccountTreeOutlinedIcon />}
         title="Plans"
-        subtitle="Weighted template mixes with a per-worker send rate."
+        subtitle="Weighted template mixes used to generate traffic."
         action={
           <Button
             variant="contained"
@@ -406,7 +386,6 @@ export default function PlansSection({
             <TableHead>
               <TableRow>
                 <TableCell>Name</TableCell>
-                <TableCell align="right">Rate/worker</TableCell>
                 <TableCell align="right">Templates</TableCell>
               </TableRow>
             </TableHead>
@@ -428,13 +407,12 @@ export default function PlansSection({
                   sx={{ cursor: "pointer" }}
                 >
                   <TableCell sx={{ fontWeight: 600 }}>{plan.name}</TableCell>
-                  <TableCell align="right">{plan.rate_per_worker}</TableCell>
                   <TableCell align="right">{plan.items?.length ?? 0}</TableCell>
                 </TableRow>
               ))}
               {!loading && plans.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={3}>
+                  <TableCell colSpan={2}>
                     <Typography color="text.secondary">No plans yet.</Typography>
                   </TableCell>
                 </TableRow>
@@ -459,7 +437,7 @@ export default function PlansSection({
                   {selected.name}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {selected.rate_per_worker} msg/s per worker · {selected.items.length} template
+                  {selected.items.length} template
                   {selected.items.length === 1 ? "" : "s"}
                 </Typography>
               </Box>

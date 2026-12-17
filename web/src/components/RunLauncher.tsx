@@ -34,6 +34,7 @@ export default function RunLauncher({
   const [name, setName] = useState("");
   const [target, setTarget] = useState("100000");
   const [workers, setWorkers] = useState("4");
+  const [ratePerWorker, setRatePerWorker] = useState("500");
   const [endpoints, setEndpoints] = useState("10.0.0.1:9000");
   const [seed, setSeed] = useState("0");
   const [submitting, setSubmitting] = useState(false);
@@ -44,6 +45,7 @@ export default function RunLauncher({
     setName("");
     setTarget("100000");
     setWorkers("4");
+    setRatePerWorker("500");
     setEndpoints("10.0.0.1:9000");
     setSeed("0");
     let cancelled = false;
@@ -66,10 +68,11 @@ export default function RunLauncher({
     };
   }, [open, initialPlanId, notify]);
 
-  const selectedPlan = plans.find((plan) => plan.id === planId);
-  const rate = selectedPlan
-    ? Number(workers) * selectedPlan.rate_per_worker
-    : 0;
+  const ratePerWorkerNum = Number(ratePerWorker);
+  const rate =
+    Number.isFinite(ratePerWorkerNum) && ratePerWorkerNum > 0
+      ? Number(workers) * ratePerWorkerNum
+      : 0;
   const targetNum = Number(target);
   const duration = rate > 0 && targetNum > 0 ? Math.ceil(targetNum / rate) : 0;
 
@@ -89,6 +92,10 @@ export default function RunLauncher({
       notify("Worker count must be positive", "error");
       return;
     }
+    if (!Number.isFinite(ratePerWorkerNum) || ratePerWorkerNum <= 0) {
+      notify("Rate per worker must be positive", "error");
+      return;
+    }
     if (endpointList.length === 0) {
       notify("Add at least one endpoint", "error");
       return;
@@ -100,6 +107,7 @@ export default function RunLauncher({
         plan_id: planId,
         target_messages: targetNum,
         worker_count: workerNum,
+        rate_per_worker: ratePerWorkerNum,
         endpoints: endpointList,
         seed: Number(seed),
       });
@@ -130,7 +138,7 @@ export default function RunLauncher({
             >
               {plans.map((plan) => (
                 <MenuItem key={plan.id} value={plan.id}>
-                  {plan.name} ({plan.rate_per_worker} msg/s/worker)
+                  {plan.name}
                 </MenuItem>
               ))}
             </TextField>
@@ -147,7 +155,7 @@ export default function RunLauncher({
               sx={{
                 display: "grid",
                 gap: 2,
-                gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
               }}
             >
               <TextField
@@ -166,6 +174,16 @@ export default function RunLauncher({
                 onChange={(event) => setWorkers(event.target.value)}
                 size="small"
                 inputProps={{ min: 1, step: 1 }}
+                required
+              />
+              <TextField
+                label="Rate per worker"
+                type="number"
+                value={ratePerWorker}
+                onChange={(event) => setRatePerWorker(event.target.value)}
+                size="small"
+                inputProps={{ min: 1, step: 1 }}
+                helperText="msg/s per worker"
                 required
               />
             </Box>
@@ -191,11 +209,11 @@ export default function RunLauncher({
             />
 
             <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: "grey.50" }}>
-              {selectedPlan ? (
+              {rate > 0 && targetNum > 0 ? (
                 <Stack spacing={0.5}>
                   <Typography variant="body2">
-                    <strong>{formatNum(rate)}</strong> msg/s target rate (
-                    {formatNum(Number(workers))} workers × {selectedPlan.rate_per_worker}/worker)
+                    <strong>{formatNum(rate)}</strong> msg/s target (
+                    {formatNum(Number(workers))} workers × {formatNum(ratePerWorkerNum)}/worker)
                   </Typography>
                   <Typography variant="body2">
                     Estimated duration: <strong>{formatDuration(duration)}</strong> for{" "}
@@ -204,7 +222,7 @@ export default function RunLauncher({
                 </Stack>
               ) : (
                 <Typography variant="body2" color="text.secondary">
-                  Select a plan to preview the rate and duration.
+                  Enter target messages, workers and rate to preview the run.
                 </Typography>
               )}
             </Paper>

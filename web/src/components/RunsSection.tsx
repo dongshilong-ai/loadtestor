@@ -207,6 +207,11 @@ function RunDetailView({
         </Button>
       </Stack>
 
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Rate: <strong>{formatNum(run.rate_per_worker)}/worker</strong> ×{" "}
+        {run.worker_count} workers = <strong>{formatNum(run.target_rate)}/s</strong>
+      </Typography>
+
       <Box
         sx={{
           display: "grid",

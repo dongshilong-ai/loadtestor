@@ -21,7 +21,6 @@ export interface PlanItem {
 export interface Plan {
   id: string;
   name: string;
-  rate_per_worker: number;
   items: PlanItem[];
 }
 
@@ -33,6 +32,7 @@ export interface Run {
   state: string;
   target_messages: number;
   target_rate: number;
+  rate_per_worker: number;
   duration_sec: number;
   worker_count: number;
   endpoints: string[];
@@ -106,7 +106,6 @@ export interface RuleInput {
 
 export interface PlanInput {
   name: string;
-  rate_per_worker: number;
   items: PlanItem[];
 }
 
@@ -115,6 +114,7 @@ export interface CreateRunInput {
   plan_id: string;
   target_messages: number;
   worker_count: number;
+  rate_per_worker: number;
   endpoints: string[];
   seed: number;
 }
