@@ -1,0 +1,86 @@
+{{- if and .Values.worker.enabled (gt (int .Values.worker.replicas) 0) .Values.worker.runId }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "loadtest.workerJobName" . }}
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+  annotations:
+    loadtest/run-id: {{ .Values.worker.runId | quote }}
+spec:
+  completions: {{ .Values.worker.replicas | int }}
+  parallelism: {{ .Values.worker.replicas | int }}
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "loadtest.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+      annotations:
+        loadtest/run-id: {{ .Values.worker.runId | quote }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "loadtest.fullname" . }}-worker
+      containers:
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: {{ toJson .Values.worker.command }}
+          env:
+            - name: WORKER_CONFIG
+              value: /etc/loadtest/worker.json
+            - name: RUN_ID
+              value: {{ .Values.worker.runId | quote }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          volumeMounts:
+            - name: worker-config
+              mountPath: /etc/loadtest
+              readOnly: true
+            - name: worker-credentials
+              mountPath: /etc/loadtest/secrets
+              readOnly: true
+            {{- if .Values.pvc.enabled }}
+            - name: captures
+              mountPath: /captures
+            {{- end }}
+          resources:
+{{ toYaml .Values.worker.resources | indent 12 }}
+        {{- if and .Values.worker.capture.enabled .Values.pvc.enabled }}
+        - name: capture
+          image: {{ .Values.worker.capture.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/capture.sh"]
+          env:
+            - name: CAPTURE_DIR
+              value: /captures
+            - name: ROTATE_MB
+              value: {{ .Values.worker.capture.rotateMB | quote }}
+            - name: CAPTURE_FILTER
+              value: {{ .Values.worker.capture.filter | quote }}
+          securityContext:
+            capabilities:
+              add: ["NET_RAW"]
+          volumeMounts:
+            - name: captures
+              mountPath: /captures
+          resources:
+{{ toYaml .Values.worker.capture.resources | indent 12 }}
+        {{- end }}
+      volumes:
+        - name: worker-config
+          configMap:
+            name: {{ include "loadtest.workerConfigName" . }}
+        - name: worker-credentials
+          secret:
+            secretName: {{ include "loadtest.workerSecretName" . }}
+        {{- if .Values.pvc.enabled }}
+        - name: captures
+          persistentVolumeClaim:
+            claimName: {{ include "loadtest.pvcName" . }}
+        {{- end }}
+{{- end }}

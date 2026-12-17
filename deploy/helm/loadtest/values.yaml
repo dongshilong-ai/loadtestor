@@ -1,0 +1,62 @@
+# Image containing both the API (`/api`) and worker (`/worker`) binaries.
+image:
+  repository: example/loadtest
+  tag: latest
+  pullPolicy: IfNotPresent
+
+api:
+  replicaCount: 1
+  port: 8080
+  # "noop" (no cluster writes) or "k8s" (client-go orchestrator; adds RBAC).
+  orchestrator: noop
+  # Provide either a DSN here (creates a Secret) or an existing Secret (key: dsn).
+  pgDsn: "postgres://user:pass@postgres:5432/loadtest?sslmode=disable"
+  existingPgSecret: ""
+  service:
+    type: ClusterIP
+    port: 80
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+
+# Shared capture/Parquet volume mounted into worker pods. Access mode must be
+# ReadWriteMany when more than one worker pod mounts it.
+pvc:
+  enabled: true
+  storageClass: ""
+  accessMode: ReadWriteMany
+  size: 50Gi
+
+worker:
+  enabled: true
+  # Number of worker pods for the run (Job completions/parallelism). Should match
+  # the run's worker_count. The Job is only rendered when runId is set.
+  replicas: 4
+  runId: ""
+  # "simulate" drains slices quickly for demos; "live" requires the in-house
+  # FIX/LME session client (not yet wired) and will mark slices FAILED.
+  mode: simulate
+  simulateMaxMessages: 1000
+  pollIntervalSeconds: 2
+  requestTimeoutSeconds: 15
+  # Shared password used by workers to log on to the target endpoint. Stored in a
+  # Secret and mounted at /etc/loadtest/secrets/password; the work slice supplies
+  # plan id, username and endpoint.
+  password: "changeme"
+  existingSecret: ""
+  # Defaults to http://<release>-loadtest-api:<api.service.port>
+  apiBaseUrl: ""
+  command: ["/worker"]
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+  capture:
+    # Capture sidecar (tcpdump). Per-slice endpoint filtering is a TODO; when
+    # enabled it captures the pod's traffic into the shared PVC.
+    enabled: false
+    image: example/loadtest-capture:latest
+    rotateMB: 100
+    filter: "tcp"
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 1Gi }

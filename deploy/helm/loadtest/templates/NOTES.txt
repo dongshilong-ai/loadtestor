@@ -1,0 +1,28 @@
+LoadTest ({{ include "loadtest.fullname" . }}) installed.
+
+API (in-cluster): http://{{ include "loadtest.apiName" . }}:{{ .Values.api.service.port }}
+
+1) Create a run (via the UI or API), then launch workers for it:
+   helm upgrade --install {{ .Release.Name }} ./deploy/helm/loadtest \
+     --set worker.runId=<run-id> --set worker.replicas=<worker-count>
+
+   The worker Job runs {{ .Values.worker.replicas }} pod(s) (completions/parallelism)
+   and drains the run's work slices; each pod exits when no slices remain.
+
+2) Check progress:
+   kubectl port-forward svc/{{ include "loadtest.apiName" . }} 8080:{{ .Values.api.service.port }}
+   curl http://localhost:8080/api/v1/runs/<run-id>/slices/status
+
+3) Worker credentials:
+   password Secret: {{ include "loadtest.workerSecretName" . }} (key: password)
+   mounted at /etc/loadtest/secrets/password; the shared ConfigMap
+   {{ include "loadtest.workerConfigName" . }} is mounted at /etc/loadtest/worker.json.
+   Work slices supply the plan id, username and target endpoint.
+
+Worker mode: {{ .Values.worker.mode }} (simulate drains slices quickly; live requires
+the in-house FIX/LME session client).
+
+{{- if not .Values.worker.runId }}
+
+NOTE: worker.runId is empty, so no worker Job was rendered. Set worker.runId to launch workers.
+{{- end }}

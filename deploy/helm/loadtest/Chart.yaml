@@ -1,0 +1,8 @@
+apiVersion: v2
+name: loadtest
+description: >-
+  Kubernetes FIX/LME load-testing control plane (API + UI) and a claim-loop worker
+  Job that drains the run's work slices and exits when none remain.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

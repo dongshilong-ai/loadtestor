@@ -1,0 +1,39 @@
+{{- if eq .Values.api.orchestrator "k8s" }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "loadtest.fullname" . }}-api
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "loadtest.fullname" . }}-api
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "loadtest.fullname" . }}-api
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ include "loadtest.fullname" . }}-api
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

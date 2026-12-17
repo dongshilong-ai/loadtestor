@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "loadtest.workerConfigName" . }}
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+data:
+  # Shared config file mounted at /etc/loadtest/worker.json in every worker pod.
+  # The work slice supplies plan id, username and endpoint; the password is read
+  # from the mounted Secret file referenced below.
+  worker.json: |
+{{ dict
+  "apiBaseUrl" (include "loadtest.workerApiBase" .)
+  "runId" .Values.worker.runId
+  "passwordFile" "/etc/loadtest/secrets/password"
+  "mode" .Values.worker.mode
+  "pollIntervalSeconds" (int .Values.worker.pollIntervalSeconds)
+  "requestTimeoutSeconds" (int .Values.worker.requestTimeoutSeconds)
+  "simulateMaxMessages" (int .Values.worker.simulateMaxMessages)
+  | toJson | indent 4 }}

@@ -169,7 +169,9 @@ runs), Runs (launcher, live status, FIX/BIN turnaround results, events).
 3. **Provision** — the orchestrator creates a Job (parallelism = N) on the per-run RWX PVC,
    a ConfigMap (shards + endpoints) and mounts the per-run credential **Secret**; each pod is
    a worker node configured with the run's user, endpoint and credentials.
-4. **Execute** — workers send at the configured rate; sidecars rotate pcap to the PVC.
+4. **Claim / Execute** — workers claim an unprocessed slice (plan id, username, endpoint),
+   send at the configured rate using the shared password, mark it done, and exit when the
+   queue is drained; sidecars rotate pcap to the PVC.
 5. **Monitor** — the orchestrator watches Job/Pod status and worker heartbeats/`run_events`,
    tracks per-node progress, replaces failed pods or marks shards failed, and reports state.
 6. **Parse (wave)** — parser consumes completed segments during the run; emits Parquet +

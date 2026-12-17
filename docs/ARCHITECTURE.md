@@ -93,7 +93,7 @@ is the only component with Kubernetes write access and credential material**.
 | **Run Planner / Coordinator (control plane)** | Run state machine (`PENDING→RUNNING→PARSING→FINALIZING→COMPLETED`), shard planning, builds the **RunSpec**, hands it to the Backend Orchestrator, exposes status/results. No direct Kubernetes access. | Pure Go |
 | **Backend Orchestrator (separate deployment)** | Receives a RunSpec; **provisions and tears down** the worker Job (N pods); injects the per-run **user**, **target endpoints**, and **credentials** (ConfigMap + Secret); **watches** Job/Pod status and worker heartbeats to monitor each node's progress; retries/replaces failed pods, marks shards failed; reports state back. | Go; `client-go` (Jobs, Pods, Secrets, ConfigMaps), informers/watches, RBAC, per-run ServiceAccount |
 | **Credentials & run config** | Per-run user + credential material as a Kubernetes **Secret**; shard plan + target endpoints as a **ConfigMap**, mounted into each worker pod. Never returned by the API or written to logs. | k8s Secrets / ConfigMaps, RBAC scoping |
-| **Load Worker** | Renders messages from the plan+rules, rate-limits sends, opens FIX/binary sessions to the configured endpoint as the configured user, reconnects with backoff, emits heartbeats. | Go; `Session` interface; token-bucket scheduler |
+| **Load Worker** | **Claims an unprocessed work slice** from the API (plan id, username, endpoint, range, rate), renders messages from the plan+rules, uses the shared password from its mounted config, rate-limits sends, reconnects with backoff, and **exits when no slices remain**. | Go; `Session` interface; token-bucket scheduler; claim/complete API |
 | **Capture sidecar** | Captures traffic to/from the target endpoints into rotating pcap files (BPF filter built from the run's endpoints). | `tcpdump -i any -nn -s 0 -B 4096 -C <MB>`, `CAP_NET_RAW` |
 | **Parse / Ingest** | Parse pcap (FIX + LME binary), correlate orders, compute deltas, write Parquet + per-protocol aggregates, delete pcap. | `pcapgo`, in-house decoders, HDR histograms, Parquet *(deferred)* |
 | **Store** | Control tables + per-protocol aggregates; per-interval latency percentiles. | PostgreSQL 17, `pgx/v5`, `CopyFrom`, advisory-locked migrations |
@@ -138,9 +138,12 @@ to their template; a **plan** is a weighted mix of templates.
 - **Provision** — the orchestrator creates a Kubernetes Job (N worker pods), a ConfigMap with
   the shard/endpoint spec, and mounts the per-run credential **Secret**; each pod is one
   worker node configured with the run's user, endpoint and credentials.
+- **Claim / Execute** — each worker claims an unprocessed **slice** (plan id, username,
+  endpoint, message range, rate), sends at the configured rate using the shared password,
+  marks the slice done, and **exits when no slices remain**; capture sidecars write pcap.
 - **Monitor** — the orchestrator watches Job/Pod status and worker heartbeats/events, updates
   per-node progress, replaces failed pods within the retry budget or marks shards failed, and
-  reports run state back to the control plane.
+  reports run state back. `GET /runs/{id}/slices/status` reports processed slice counts.
 - **Status / Stop** — `GET /runs/{id}/status` reports state and per-shard progress;
   `POST /runs/{id}/stop` asks the orchestrator to tear the Job down.
 - **Teardown** — on completion, stop or failure the orchestrator deletes the Job/Pods (with a
@@ -261,7 +264,9 @@ plans; pluggable encoder adapter; REST CRUD for templates/rules/plans and run li
 per-protocol stats, lifecycle preview); React + MUI UI (sidebar Templates/Plans/Runs, nested
 rules, plan lifecycle preview, FIX/BIN turnaround tabs); worker driver with send→reconnect;
 tcpdump argv + drop stats; coordinator state machine + RunSpec/Job builder with a
-`client-go` `K8sOrchestrator` and a local `NoopOrchestrator`; Kubernetes manifests.
+`client-go` `K8sOrchestrator` and a local `NoopOrchestrator`; **work-slice queue** with
+claim/complete/status endpoints; **claim-loop worker** that drains slices and exits; a Helm
+chart (API + scaled worker Job + shared ConfigMap/Secret); Kubernetes manifests.
 
 **Designed / next:**
 run the orchestrator as its own deployment with per-run **user + credential Secret**
@@ -287,6 +292,7 @@ internal/coordinator    state machine, RunSpec/Job builder, client-go + no-op or
 internal/api            HTTP handlers, router, RunService seam
 web                     embedded React + MUI SPA
 deploy/k8s              manifests (incl. examples/) + capture sidecar
+deploy/helm/loadtest    Helm chart: API Deployment/Service, scaled worker Job, shared config/secret
 docs/plans              design + implementation plan
 ```
 
