@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
+	"example.com/loadtest/internal/generate"
 	"example.com/loadtest/internal/model"
 	"example.com/loadtest/internal/store"
 	"example.com/loadtest/internal/worker"
@@ -13,6 +16,7 @@ type planRunRequest struct {
 	DurationSec int     `json:"duration_sec"`
 	WorkerCount int     `json:"worker_count"`
 	Seed        int64   `json:"seed"`
+	MixID       string  `json:"mix_id"`
 }
 
 type planShard struct {
@@ -27,6 +31,11 @@ type planRunResponse struct {
 	Total       int64       `json:"total"`
 	WorkerCount int         `json:"worker_count"`
 	Shards      []planShard `json:"shards"`
+
+	// Traffic estimates; populated when mix_id is provided.
+	AvgMessageBytes float64 `json:"avg_message_bytes"`
+	EstPayloadBytes int64   `json:"est_payload_bytes"`
+	EstPcapBytes    int64   `json:"est_pcap_bytes"`
 }
 
 type createRunRequest struct {
@@ -120,7 +129,94 @@ func (h *handlers) planRun(w http.ResponseWriter, r *http.Request) {
 			Seed:       s.Seed,
 		}
 	}
+
+	if req.MixID != "" {
+		if !isValidUUID(req.MixID) {
+			writeError(w, http.StatusBadRequest, "mix_id must be a valid UUID")
+			return
+		}
+		avg, payloadBytes, pcapBytes, err := h.estimateTraffic(r.Context(), req.MixID, req.Seed, total)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "mix not found")
+				return
+			}
+			writeError(w, http.StatusUnprocessableEntity, "cannot estimate traffic volume: "+err.Error())
+			return
+		}
+		resp.AvgMessageBytes = avg
+		resp.EstPayloadBytes = payloadBytes
+		resp.EstPcapBytes = pcapBytes
+	}
+
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// estimateTraffic renders a sample of messages chosen from the mix and estimates
+// the total wire volume for a run of `total` messages. Message size is protocol
+// aware: FIX bodies are counted in bytes; LME templates are hex strings, so the
+// on-wire size is half the string length. pcapBytes adds an approximate per-frame
+// overhead (Ethernet + IP/TCP + pcap record) on top of the payload.
+func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, total int64) (avg float64, payloadBytes, pcapBytes int64, err error) {
+	mixRec, err := h.store.GetMix(ctx, mixID)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	mix := model.Mix{ID: mixRec.ID, Name: mixRec.Name, Items: mixRec.Items}
+	if len(mix.Items) == 0 {
+		return 0, 0, 0, errors.New("mix has no items")
+	}
+
+	templates := map[string]model.Template{}
+	rulesBy := map[string]map[string]model.Rule{}
+	for _, it := range mix.Items {
+		if _, ok := templates[it.TemplateID]; ok {
+			continue
+		}
+		tr, e := h.store.GetTemplate(ctx, it.TemplateID)
+		if e != nil {
+			return 0, 0, 0, e
+		}
+		templates[tr.ID] = model.Template{ID: tr.ID, Name: tr.Name, Protocol: tr.Protocol, Body: tr.Body}
+		rrs, e := h.store.ListRules(ctx, it.TemplateID)
+		if e != nil {
+			return 0, 0, 0, e
+		}
+		rm := map[string]model.Rule{}
+		for _, rr := range rrs {
+			rm[rr.Field] = model.Rule{ID: rr.ID, TemplateID: rr.TemplateID, Field: rr.Field, Type: rr.Type, Params: rr.Params}
+		}
+		rulesBy[it.TemplateID] = rm
+	}
+	cat, _ := h.store.GetInstrumentCatalog(ctx)
+
+	const samples = 100
+	var sum float64
+	for i := 0; i < samples; i++ {
+		c := generate.Context{Seed: seed, Shard: 0, Index: int64(i)}
+		tid, e := generate.SelectTemplate(mix, c)
+		if e != nil {
+			return 0, 0, 0, e
+		}
+		tmpl, ok := templates[tid]
+		if !ok {
+			continue
+		}
+		msg, e := generate.Render(tmpl, rulesBy[tid], c, generate.Catalog(cat))
+		if e != nil {
+			return 0, 0, 0, e
+		}
+		size := len(msg)
+		if tmpl.Protocol == "lme" {
+			size /= 2
+		}
+		sum += float64(size)
+	}
+	avg = sum / float64(samples)
+	payloadBytes = int64(avg * float64(total))
+	const frameOverhead = 84 // Ethernet (14) + IP/TCP (40) + pcap record (~16), approximate
+	pcapBytes = int64((avg + frameOverhead) * float64(total))
+	return avg, payloadBytes, pcapBytes, nil
 }
 
 func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {

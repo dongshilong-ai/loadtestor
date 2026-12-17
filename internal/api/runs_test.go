@@ -91,9 +91,12 @@ type planShardResp struct {
 }
 
 type planResp struct {
-	Total       int64           `json:"total"`
-	WorkerCount int             `json:"worker_count"`
-	Shards      []planShardResp `json:"shards"`
+	Total           int64           `json:"total"`
+	WorkerCount     int             `json:"worker_count"`
+	Shards          []planShardResp `json:"shards"`
+	AvgMessageBytes float64         `json:"avg_message_bytes"`
+	EstPayloadBytes int64           `json:"est_payload_bytes"`
+	EstPcapBytes    int64           `json:"est_pcap_bytes"`
 }
 
 type createRunResp struct {
@@ -466,5 +469,47 @@ func TestStopTerminalRunConflict(t *testing.T) {
 	}
 	if got := fs.runs[runID].State; got != string(model.StateCompleted) {
 		t.Errorf("state = %q, want COMPLETED", got)
+	}
+}
+
+func TestPlanRunTrafficEstimate(t *testing.T) {
+	fs := newFakeStore()
+	body := "35=D\x0111={ClOrdID}\x0155={Symbol}\x0138={Qty}"
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "new", Protocol: "fix", Body: body}
+	fs.rules[ruleID] = store.RuleRecord{ID: ruleID, TemplateID: tmplID, Field: "ClOrdID", Type: "seq", Params: map[string]any{"prefix": "ORD", "start": 1.0, "step": 1.0}}
+	fs.rules[ruleID2] = store.RuleRecord{ID: ruleID2, TemplateID: tmplID, Field: "Symbol", Type: "choice", Params: map[string]any{"values": []any{"ALI", "CUP"}}}
+	qtyRule := "22222222-4444-4444-8444-444444444444"
+	fs.rules[qtyRule] = store.RuleRecord{ID: qtyRule, TemplateID: tmplID, Field: "Qty", Type: "int_range", Params: map[string]any{"min": 1.0, "max": 10.0}}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "mix", Items: []model.MixItem{{TemplateID: tmplID, Weight: 1}}}
+
+	h := NewRouterWithRuns(fs, nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_rate":100,"duration_sec":10,"worker_count":2,"seed":1,"mix_id":"`+mixID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	if got.Total != 1000 {
+		t.Fatalf("total = %d, want 1000", got.Total)
+	}
+	if got.AvgMessageBytes <= 0 {
+		t.Fatalf("avg_message_bytes = %v, want > 0", got.AvgMessageBytes)
+	}
+	if got.EstPayloadBytes != int64(got.AvgMessageBytes*float64(got.Total)) {
+		t.Errorf("est_payload_bytes = %d, inconsistent with avg*total", got.EstPayloadBytes)
+	}
+	if got.EstPcapBytes <= got.EstPayloadBytes {
+		t.Errorf("est_pcap_bytes = %d should exceed payload %d", got.EstPcapBytes, got.EstPayloadBytes)
+	}
+}
+
+func TestPlanRunTrafficEstimateErrors(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), nil)
+	base := `{"target_rate":10,"duration_sec":10,"worker_count":2,"seed":1,"mix_id":`
+	if rec := do(t, h, http.MethodPost, "/api/v1/runs/plan", base+`"not-a-uuid"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid mix status = %d, body %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, http.MethodPost, "/api/v1/runs/plan", base+`"`+missingID+`"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing mix status = %d, body %s", rec.Code, rec.Body)
 	}
 }
