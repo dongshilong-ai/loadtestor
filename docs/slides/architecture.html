@@ -1,0 +1,220 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root{
+    --blue:#2563eb; --purple:#7c3aed; --ink:#0f172a; --muted:#5b6478;
+    --line:#e2e8f0; --bg:#f4f6fb; --card:#ffffff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink)}
+  @page{size:1280px 720px;margin:0}
+  .slide{
+    width:1280px;height:720px;position:relative;overflow:hidden;
+    background:
+      radial-gradient(1100px 480px at 82% -12%, rgba(124,58,237,.13), transparent 60%),
+      radial-gradient(900px 460px at -8% 112%, rgba(37,99,235,.13), transparent 55%),
+      var(--bg);
+    page-break-after:always;
+    padding:52px 64px;display:flex;flex-direction:column;
+  }
+  .slide:last-child{page-break-after:auto}
+  .eyebrow{font-size:12px;letter-spacing:2.5px;text-transform:uppercase;color:var(--blue);font-weight:800}
+  h1{font-size:46px;line-height:1.06;letter-spacing:-.8px;margin-top:12px;max-width:960px}
+  .lead{font-size:18px;color:var(--muted);margin-top:16px;max-width:820px;line-height:1.5}
+  .pagenum{position:absolute;right:40px;bottom:24px;font-size:12px;color:#94a3b8;letter-spacing:1px}
+  .footer{position:absolute;left:64px;bottom:24px;font-size:12px;color:#94a3b8}
+
+  .tag{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#e8eefc;color:#1d4ed8;font-size:12px;font-weight:800;letter-spacing:.5px}
+  .tag .dot{width:7px;height:7px;border-radius:50%;background:#2563eb}
+  .tags{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 20px 18px;box-shadow:0 8px 22px rgba(15,23,42,.06)}
+  .card .k{font-size:11px;font-weight:800;color:var(--purple);letter-spacing:1.4px;text-transform:uppercase}
+  .card h3{font-size:20px;margin:9px 0 8px;letter-spacing:-.2px}
+  .card p{font-size:14px;color:var(--muted);line-height:1.5}
+
+  .pipeline{display:flex;align-items:center;gap:9px;margin-top:auto;padding-top:26px;flex-wrap:wrap}
+  .pstep{background:#fff;border:1px solid var(--line);border-radius:11px;padding:9px 13px;font-size:12.5px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,.04)}
+  .parrow{color:#94a3b8;font-size:17px;font-weight:700}
+
+  /* Slide 2 — architecture */
+  .flow{display:flex;flex-direction:column;align-items:center;gap:9px;margin-top:16px;flex:1;justify-content:center}
+  .node{width:100%;max-width:1000px;background:#fff;border:1px solid var(--line);border-radius:13px;padding:12px 18px;box-shadow:0 5px 16px rgba(15,23,42,.05)}
+  .node.accent{border-color:#c7d2fe;background:linear-gradient(135deg,#eff4ff,#f7f2ff)}
+  .node h4{font-size:15.5px;letter-spacing:-.1px}
+  .node p{font-size:12.5px;color:var(--muted);line-height:1.45;margin-top:3px}
+  .node .chips{display:flex;gap:7px;margin-top:7px;flex-wrap:wrap}
+  .chip{font-size:10.5px;font-weight:800;letter-spacing:.4px;color:#3730a3;background:#eef2ff;padding:3px 8px;border-radius:999px}
+  .arrow{font-size:12px;color:#64748b;font-weight:700;display:flex;align-items:center;gap:8px;letter-spacing:.2px}
+  .arrow .line{color:#cbd5e1}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px;width:100%;max-width:1000px}
+  .mini{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 15px;box-shadow:0 4px 12px rgba(15,23,42,.04)}
+  .mini h5{font-size:13.5px}
+  .mini p{font-size:11.5px;color:var(--muted);line-height:1.4;margin-top:2px}
+
+  /* Slide 3 — lifecycle + why */
+  .cols{display:grid;grid-template-columns:1.08fr .92fr;gap:34px;margin-top:22px;flex:1}
+  .coltitle{font-size:13px;letter-spacing:1.6px;text-transform:uppercase;color:var(--blue);font-weight:800;margin-bottom:12px}
+  .steps{display:flex;flex-direction:column;gap:11px}
+  .st{display:flex;gap:13px;align-items:flex-start}
+  .num{flex:0 0 26px;height:26px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--purple));color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .st h4{font-size:15px}
+  .st p{font-size:12.5px;color:var(--muted);line-height:1.45;margin-top:1px}
+  .why{display:flex;flex-direction:column;gap:11px}
+  .whyitem{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 15px;box-shadow:0 4px 12px rgba(15,23,42,.04)}
+  .whyitem h4{font-size:14px}
+  .whyitem p{font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
+  .stack{margin-top:auto;padding-top:18px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap}
+  .tech{font-size:11px;font-weight:800;color:#334155;background:#eef2f7;border:1px solid #e2e8f0;padding:4px 9px;border-radius:8px}
+  .status{margin-top:8px;font-size:12px;color:var(--muted)}
+  .status b{color:#0f766e}
+</style>
+</head>
+<body>
+
+  <!-- Slide 1 -->
+  <section class="slide">
+    <div class="eyebrow">Load &amp; Performance Testing · FIX + LME Binary</div>
+    <h1>Network-Capture-Driven<br/>Load Testing at Scale</h1>
+    <p class="lead">
+      Validate exchange turnaround under <b>300M–1B messages/day</b> — without per-message
+      application telemetry. Generate real orders, capture the wire, and reconstruct
+      <b>send → acknowledgement → trade</b> from packet timestamps.
+    </p>
+
+    <div class="tags">
+      <span class="tag"><span class="dot"></span>300M/day target</span>
+      <span class="tag"><span class="dot"></span>1B/day stress ceiling</span>
+      <span class="tag"><span class="dot"></span>FIX + LME proprietary binary</span>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="k">Generate</div>
+        <h3>Templates + rules + plans</h3>
+        <p>Deterministic messages from <i>(seed, shard, index)</i>. Plans are weighted mixes; runs own
+          target messages, workers and rate.</p>
+      </div>
+      <div class="card">
+        <div class="k">Capture</div>
+        <h3>tcpdump per worker pod</h3>
+        <p>Each worker sends orders while a sidecar captures the actual traffic to a shared volume —
+          the hot path stays lean.</p>
+      </div>
+      <div class="card">
+        <div class="k">Compute</div>
+        <h3>Correlate offline</h3>
+        <p>Batch parser reconstructs per-order turnaround and rolls it up to FIX / BIN percentiles
+          in PostgreSQL + Parquet.</p>
+      </div>
+    </div>
+
+    <div class="pipeline">
+      <span class="pstep">Plan (mix)</span><span class="parrow">→</span>
+      <span class="pstep">Run (target · workers · rate)</span><span class="parrow">→</span>
+      <span class="pstep">Workers claim slices</span><span class="parrow">→</span>
+      <span class="pstep">Send + capture</span><span class="parrow">→</span>
+      <span class="pstep">Parse / correlate</span><span class="parrow">→</span>
+      <span class="pstep">FIX / BIN results</span>
+    </div>
+    <div class="footer">LoadTest · Architecture</div>
+    <div class="pagenum">1 / 3</div>
+  </section>
+
+  <!-- Slide 2 -->
+  <section class="slide">
+    <div class="eyebrow">Architecture</div>
+    <h1 style="font-size:34px;margin-top:8px">Control plane, orchestrator, workers, and batch analysis</h1>
+
+    <div class="flow">
+      <div class="node">
+        <h4>Control Plane — Go REST API + React/MUI UI</h4>
+        <p>Templates &amp; rules · Plans (weighted mixes) · Run planning &amp; status · FIX/BIN results</p>
+      </div>
+      <div class="arrow"><span>RunSpec</span><span class="line">───────────▼</span><span>(plan, shards, target, workers, rate, endpoints, user, creds)</span></div>
+
+      <div class="node accent">
+        <h4>Backend Orchestrator <span style="color:#6d28d9">(separate deployment)</span></h4>
+        <p>Provisions / tears down worker pods · injects user, endpoints &amp; credentials · watches pod status
+          and worker heartbeats · reconciles failed nodes.</p>
+        <div class="chips"><span class="chip">client-go</span><span class="chip">RBAC</span><span class="chip">Secrets</span><span class="chip">watches</span></div>
+      </div>
+      <div class="arrow"><span>create Job / Pods</span><span class="line">───────────▼</span><span>▲ status / heartbeats</span></div>
+
+      <div class="node">
+        <h4>Run = Kubernetes Job · N worker pods</h4>
+        <div class="split" style="margin-top:7px">
+          <div class="mini">
+            <h5>Load Worker</h5>
+            <p>Claims an unprocessed slice (plan · user · endpoint), reads the password from its mounted
+              config, sends FIX / binary orders at the configured rate, exits when no slices remain.</p>
+          </div>
+          <div class="mini">
+            <h5>tcpdump sidecar</h5>
+            <p>Captures traffic to/from the endpoint into rotating pcap on the shared RWX volume.</p>
+          </div>
+        </div>
+      </div>
+      <div class="arrow"><span>pcap</span><span class="line">───────────▼</span></div>
+
+      <div class="node">
+        <h4>Parse / Ingest <span style="color:#64748b;font-weight:600">(wave, batch)</span></h4>
+        <p>Decode FIX + binary → correlate ClOrdID/OrderID → turnaround deltas → per-protocol HDR
+          histograms.</p>
+      </div>
+      <div class="arrow"><span class="line">───────────▼</span></div>
+
+      <div class="split">
+        <div class="mini"><h5>PostgreSQL</h5><p>Control plane + per-protocol aggregates (FIX / BIN: mean, min, max, p50/p80/p90/p99).</p></div>
+        <div class="mini"><h5>Parquet on PV</h5><p>Per-message records for drill-down; raw pcap deleted after parsing (bounded storage).</p></div>
+      </div>
+    </div>
+    <div class="footer">Single-clock turnaround · control / orchestration / data split</div>
+    <div class="pagenum">2 / 3</div>
+  </section>
+
+  <!-- Slide 3 -->
+  <section class="slide">
+    <div class="eyebrow">Core idea, end to end</div>
+    <h1 style="font-size:34px;margin-top:8px">How a run flows — and why it works</h1>
+
+    <div class="cols">
+      <div>
+        <div class="coltitle">Run lifecycle</div>
+        <div class="steps">
+          <div class="st"><div class="num">1</div><div><h4>Define a plan</h4><p>Weight templates (New / Cancel / Amend) with field rules — e.g. OrigClOrdID references a prior ClOrdID.</p></div></div>
+          <div class="st"><div class="num">2</div><div><h4>Launch a run</h4><p>Target messages + workers + rate; duration derived. Work is split into claimable slices.</p></div></div>
+          <div class="st"><div class="num">3</div><div><h4>Workers claim slices</h4><p>Each worker pulls an unprocessed slice (plan · user · endpoint · range) and exits when the queue drains.</p></div></div>
+          <div class="st"><div class="num">4</div><div><h4>Send + capture</h4><p>Orders go to the endpoint using the shared password; the sidecar writes pcap to the shared volume.</p></div></div>
+          <div class="st"><div class="num">5</div><div><h4>Parse + correlate</h4><p>Reconstruct send → ack → trade per order; aggregate per interval, instrument and protocol.</p></div></div>
+          <div class="st"><div class="num">6</div><div><h4>Read results</h4><p>Live status (slices processed) and FIX/BIN turnaround stats — mean, min, max, p50/p80/p90/p99.</p></div></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="coltitle">Why it works</div>
+        <div class="why">
+          <div class="whyitem"><h4>Single-clock turnaround</h4><p>Send and receive are captured on the same pod NIC — no cross-host clock skew.</p></div>
+          <div class="whyitem"><h4>Deterministic &amp; reproducible</h4><p>Every message is a pure function of (seed, shard, index); references resolve to real prior IDs.</p></div>
+          <div class="whyitem"><h4>Horizontal by slicing</h4><p>Sharded, atomically-claimed slices let any number of workers cooperate and exit when drained.</p></div>
+          <div class="whyitem"><h4>Bounded storage</h4><p>Wave parsing deletes pcap after each segment — ~1 TB/day never lands on the shared volume at once.</p></div>
+          <div class="whyitem"><h4>Separated FIX / BIN</h4><p>Per-protocol statistics keep order latency and binary-channel latency independently visible.</p></div>
+        </div>
+
+        <div class="stack">
+          <span class="tech">Go</span><span class="tech">PostgreSQL</span><span class="tech">tcpdump</span>
+          <span class="tech">Kubernetes</span><span class="tech">client-go</span><span class="tech">React + MUI</span>
+          <span class="tech">Parquet / DuckDB</span><span class="tech">HDR histograms</span>
+        </div>
+        <div class="status"><b>Built:</b> control plane, plans/rules, run + slice lifecycle, claim-loop workers, orchestrator, FIX/BIN stats UI. <b>Next:</b> capture→parse analytics pipeline.</div>
+      </div>
+    </div>
+    <div class="footer">LoadTest · core idea</div>
+    <div class="pagenum">3 / 3</div>
+  </section>
+
+</body>
+</html>
