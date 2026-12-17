@@ -30,11 +30,20 @@ kubectl -n loadtest create secret generic loadtest-pg \
 
 ## 4. Apply
 
+`kubectl` loads every `*.yaml` in a directory, so `kubectl apply -f deploy/k8s/`
+also applies the `*.example.yaml` files (placeholder secret, example Jobs).
+Remove or move
+the examples before a directory apply, or apply the real manifests explicitly:
+
 ```sh
-kubectl apply -f deploy/k8s/
+kubectl apply -f deploy/k8s/namespace.yaml \
+  -f deploy/k8s/pvc.yaml \
+  -f deploy/k8s/rbac.yaml \
+  -f deploy/k8s/api.yaml
 ```
 
-The `*.example.yaml` files are illustrative and are not required at apply time.
+The `*.example.yaml` files are illustrative only; do not apply the placeholder
+Secret, and apply the example Jobs only for manual testing.
 
 ## Orchestration status
 
