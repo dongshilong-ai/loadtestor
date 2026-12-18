@@ -112,8 +112,10 @@ make web-build   # cd web && npm ci && npm run build
 
 ### 3. Define a test in the UI
 
-1. **Settings** → *New user*: name, endpoint (`host:port`), protocol (FIX/BIN), password, and
-   optional FIX sender/target comp IDs. Use **Test** to validate connectivity / login / logoff.
+1. **Settings** → *New user* (or **Import CSV**): name, endpoint (`host:port`), protocol
+   (FIX/BIN), password, and optional FIX sender/target comp IDs. CSV columns:
+   `name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled`. Use **Test** to
+   validate connectivity / login / logoff.
 2. **Templates** → *New template* (e.g. `35=D|11={ClOrdID}|55={Symbol}|38={Qty}`) and add rules
    (`ClOrdID` = Increase, `Symbol` = Random from list, `Qty` = Random from range). For
    cancel/amend, add an `OrigClOrdID` rule of type **Reference previous order**.
@@ -225,6 +227,7 @@ See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all v
 | `GET /api/v1/runs/{id}/slices/status` | Processed / pending / done counts + percent |
 | `POST /api/v1/runs/{id}/slices/{slice_id}/release` | Requeue a claimed slice (worker had no user) |
 | `GET/POST /api/v1/worker-users`, `GET/PUT/DELETE /api/v1/worker-users/{id}` | Configured worker users (password is write-only) |
+| `POST /api/v1/worker-users/import` | Bulk import users from a CSV body (`text/csv`) |
 | `POST /api/v1/worker-users/claim` | Lease an available user for a protocol (internal to workers) |
 | `POST /api/v1/worker-users/{id}/release` | Release a leased user |
 | `POST /api/v1/worker-users/{id}/test` | Validate connectivity / login / logoff |
