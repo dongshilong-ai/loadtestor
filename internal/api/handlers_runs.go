@@ -52,6 +52,7 @@ type createRunRequest struct {
 	WorkerCount    int      `json:"worker_count"`
 	Endpoints      []string `json:"endpoints"`
 	Seed           int64    `json:"seed"`
+	Protocol       string   `json:"protocol"`
 }
 
 // runView augments a stored run with the plan name for API responses.
@@ -93,6 +94,15 @@ type runStatusResponse struct {
 	TargetMessages int64         `json:"target_messages"`
 	TotalMessages  int64         `json:"total_messages"`
 	Shards         []statusShard `json:"shards"`
+}
+
+// normalizeRunProtocol maps a run protocol label to the canonical worker
+// protocol key. An empty value defaults to FIX.
+func normalizeRunProtocol(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "fix", true
+	}
+	return store.NormalizeUserProtocol(raw)
 }
 
 func validateCreateRun(req createRunRequest) string {
@@ -310,6 +320,12 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		username = "loadtest"
 	}
 
+	protocol, ok := normalizeRunProtocol(req.Protocol)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "protocol must be fix or bin")
+		return
+	}
+
 	ctx := r.Context()
 	var rate float64
 	var duration int
@@ -387,6 +403,7 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		Endpoints:      req.Endpoints,
 		Seed:           req.Seed,
 		State:          string(model.StatePending),
+		Protocol:       protocol,
 	}
 	if err := h.store.CreateRun(ctx, rec); err != nil {
 		h.storeError(w, err)
@@ -420,6 +437,7 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 			RunID:        rec.ID,
 			PlanID:       rec.MixID,
 			Username:     rec.Username,
+			Protocol:     protocol,
 			Endpoint:     endpoint,
 			MessageStart: s.StartIndex,
 			MessageCount: s.Count,

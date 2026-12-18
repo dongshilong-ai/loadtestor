@@ -15,6 +15,7 @@ type SliceRecord struct {
 	RunID        string     `json:"run_id"`
 	PlanID       string     `json:"plan_id"`
 	Username     string     `json:"username"`
+	Protocol     string     `json:"protocol"`
 	Endpoint     string     `json:"endpoint"`
 	MessageStart int64      `json:"message_start"`
 	MessageCount int64      `json:"message_count"`
@@ -36,10 +37,10 @@ func (db *DB) CreateSlices(ctx context.Context, slices []SliceRecord) error {
 		if s.PlanID != "" {
 			planID = s.PlanID
 		}
-		rows[i] = []any{s.RunID, planID, s.Username, s.Endpoint, s.MessageStart, s.MessageCount, s.Rate, "PENDING"}
+		rows[i] = []any{s.RunID, planID, s.Username, s.Protocol, s.Endpoint, s.MessageStart, s.MessageCount, s.Rate, "PENDING"}
 	}
 	_, err := db.Pool.CopyFrom(ctx, pgx.Identifier{"run_slices"},
-		[]string{"run_id", "plan_id", "username", "endpoint", "message_start", "message_count", "rate", "status"},
+		[]string{"run_id", "plan_id", "username", "protocol", "endpoint", "message_start", "message_count", "rate", "status"},
 		pgx.CopyFromRows(rows))
 	if err != nil {
 		return fmt.Errorf("insert run slices: %w", err)
@@ -55,10 +56,10 @@ func (db *DB) ClaimSlice(ctx context.Context, runID, workerID string) (SliceReco
 		UPDATE run_slices SET status='CLAIMED', claimed_by=$2, claimed_at=now(), attempts=attempts+1
 		WHERE id = (SELECT id FROM run_slices WHERE run_id=$1 AND status='PENDING'
 		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id,run_id::text,COALESCE(plan_id::text,''),username,endpoint,message_start,
+		RETURNING id,run_id::text,COALESCE(plan_id::text,''),username,protocol,endpoint,message_start,
 		          message_count,rate,status,COALESCE(claimed_by,''),claimed_at,completed_at,attempts`,
 		runID, workerID).
-		Scan(&s.ID, &s.RunID, &planID, &s.Username, &s.Endpoint, &s.MessageStart, &s.MessageCount,
+		Scan(&s.ID, &s.RunID, &planID, &s.Username, &s.Protocol, &s.Endpoint, &s.MessageStart, &s.MessageCount,
 			&s.Rate, &s.Status, &claimedBy, &claimedAt, &completedAt, &s.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SliceRecord{}, false, nil
@@ -82,6 +83,22 @@ func (db *DB) CompleteSlice(ctx context.Context, runID string, sliceID int64, st
 		runID, sliceID, status)
 	if err != nil {
 		return fmt.Errorf("complete slice %d for run %s: %w", sliceID, runID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ReleaseSlice returns a claimed slice to the pending pool so another worker
+// can claim it. Only the worker holding the claim may release it.
+func (db *DB) ReleaseSlice(ctx context.Context, runID string, sliceID int64, workerID string) error {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE run_slices SET status='PENDING', claimed_by=NULL, claimed_at=NULL
+		WHERE id=$2 AND run_id=$1 AND claimed_by=$3`,
+		runID, sliceID, workerID)
+	if err != nil {
+		return fmt.Errorf("release slice %d for run %s: %w", sliceID, runID, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound

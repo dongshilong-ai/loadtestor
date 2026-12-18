@@ -16,6 +16,10 @@ type completeSliceRequest struct {
 	Status string `json:"status"`
 }
 
+type releaseSliceRequest struct {
+	WorkerID string `json:"worker_id"`
+}
+
 type sliceStatusResponse struct {
 	RunID string `json:"run_id"`
 	store.SliceStatus
@@ -81,6 +85,37 @@ func (h *handlers) completeSlice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": status})
+}
+
+func (h *handlers) releaseSlice(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.pathID(w, r)
+	if !ok {
+		return
+	}
+	sliceID, err := strconv.ParseInt(r.PathValue("slice_id"), 10, 64)
+	if err != nil || sliceID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid slice_id")
+		return
+	}
+	ctx := r.Context()
+	if _, err := h.store.GetRun(ctx, id); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	var req releaseSliceRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	workerID := strings.TrimSpace(req.WorkerID)
+	if workerID == "" {
+		writeError(w, http.StatusBadRequest, "worker_id is required")
+		return
+	}
+	if err := h.store.ReleaseSlice(ctx, id, sliceID, workerID); err != nil {
+		h.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "PENDING"})
 }
 
 func (h *handlers) sliceStatus(w http.ResponseWriter, r *http.Request) {

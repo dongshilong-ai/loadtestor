@@ -37,6 +37,7 @@ type fakeStore struct {
 	protoStats  map[string]map[string]store.ProtocolStats
 	events      map[string][]store.EventRecord
 	eventSeq    int64
+	users       map[string]store.WorkerUser
 }
 
 func newFakeStore() *fakeStore {
@@ -50,6 +51,7 @@ func newFakeStore() *fakeStore {
 		stats:      map[string]store.RunStats{},
 		protoStats: map[string]map[string]store.ProtocolStats{},
 		events:     map[string][]store.EventRecord{},
+		users:      map[string]store.WorkerUser{},
 	}
 }
 
