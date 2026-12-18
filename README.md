@@ -1,3 +1,14 @@
+## Windows 内网一键启动
+
+1. 在装有 **Go 1.23.4** 和 **PostgreSQL 15.20 服务端** 的 Windows x64 开发机上，把整个 ZIP 解压到可写的短路径，例如 `D:\dev`。
+2. 打开解压出的 `loadtestor-intranet` 文件夹，双击 **[start-dev.cmd](start-dev.cmd)**。首次编译需要一点时间，完成后会自动打开 [管理页面](http://127.0.0.1:8080/)。
+3. 用完双击 **[stop-dev.cmd](stop-dev.cmd)**。本地数据保存在 `.local` 中，下次用同一账号启动即可接着用。
+
+已包含 Go 离线依赖、编译好的前端和 Windows 启停脚本。无需联网、安装 Node.js 或手动建库。
+本分支用于单机 PoC，默认仅允许本机访问。**[中文操作指南和常见问题](docs/WINDOWS-GO123.md)** 包含端口调整、模拟任务和日志位置。
+
+---
+
 # LoadTest — Network-Capture-Driven FIX/LME Load Testing
 
 A Kubernetes-native load & performance testing tool for **FIX** and **LME proprietary binary**
@@ -72,9 +83,9 @@ docs                    architecture, design/plan, slides
 
 ## Prerequisites
 
-- **Go 1.27+**
+- **Go 1.23.4** for the [Windows PoC build](docs/WINDOWS-GO123.md)
 - **Node 20+ / npm** (only to rebuild the UI; a built `web/dist` is committed)
-- **PostgreSQL 14+** (17 tested)
+- **PostgreSQL 14+** (including 15.20 on Windows)
 - Optional for cluster runs: **Docker**, **kubectl**, **Helm 3.16+**, and a Kubernetes cluster
   (1.28+, RWX StorageClass for the shared volume)
 - Optional for capture: `tcpdump` with `NET_RAW`
@@ -83,7 +94,32 @@ docs                    architecture, design/plan, slides
 
 ## Quickstart (local)
 
-### 1. Database
+### Windows one-click development
+
+Double-click [start-dev.cmd](start-dev.cmd) to start PostgreSQL and the API in
+the background and open [LoadTest](http://127.0.0.1:8080). Double-click
+[stop-dev.cmd](stop-dev.cmd) to shut down both services and keep your data.
+Starting again while the API is running reuses it. Stop and start to rebuild
+after Go changes. Rebuild `web/dist` first if you changed the UI.
+
+The [launcher](scripts/dev.ps1) prefers Go and PostgreSQL on PATH, then checks
+common local installation directories. It builds offline with the included vendor directory.
+To override the ports, use `.\start-dev.cmd -ApiPort 18089 -PgPort 15440`
+and pass the same options when simulating a run. Both services
+listen only on the loopback interface. The launcher creates a separate cluster
+at `.local/pgdata` on port 15439 with database and application role
+`loadtest_dev`. Keep the ignored `.local` directory, including its Windows
+user-encrypted `*.dpapi` credentials. Logs are in `.local/api.log` and
+`.local/postgres.log`.
+
+Use `.\start-dev.cmd -NoBrowser` to skip opening a tab. In local `noop` mode,
+creating a run queues its slices. To process a run, execute
+`.\start-dev.cmd -RunId <RUN_ID>` with its UUID in PowerShell. This starts a
+simulation worker that exits when the queue is empty. Check
+`/api/v1/runs/<RUN_ID>/slices/status` for progress and use **Stop** in the UI
+when finished. Slice completion does not automatically close the run.
+
+### 1. Database (manual setup)
 
 ```bash
 createdb loadtest_dev
@@ -191,6 +227,7 @@ See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all v
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `LISTEN_HOST` | all interfaces | API bind address. The Windows launcher sets `127.0.0.1`. |
 | `PORT` | `8080` | API listen port |
 | `PG_DSN` | — | PostgreSQL DSN (migrations run on startup) |
 | `ORCHESTRATOR` | `noop` | `noop` (local) or `k8s` (client-go Job orchestrator) |

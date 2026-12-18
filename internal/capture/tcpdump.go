@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,9 +74,11 @@ func BuildArgs(endpoints []string, dir string, rotateMB int) ([]string, error) {
 		filter += " and (" + strings.Join(portClauses, " or ") + ")"
 	}
 
+	// tcpdump runs in the Linux sidecar even when the API runs on Windows.
+	output := path.Join(strings.ReplaceAll(dir, "\\", "/"), "part.pcap")
 	return []string{
 		"tcpdump", "-i", "any", "-nn", "-s", "0", "-B", "4096",
-		"-C", strconv.Itoa(rotateMB), "-w", filepath.Join(dir, "part.pcap"),
+		"-C", strconv.Itoa(rotateMB), "-w", output,
 		filter,
 	}, nil
 }

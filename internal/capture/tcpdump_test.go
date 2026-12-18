@@ -38,6 +38,18 @@ func TestBuildArgsFlagsInOrder(t *testing.T) {
 	}
 }
 
+func TestBuildArgsSidecarPath(t *testing.T) {
+	for _, dir := range []string{"/captures/run 1/", "\\captures\\run 1", "/captures\\run 1/"} {
+		args, err := BuildArgs([]string{"gateway:9000"}, dir, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := args[len(args)-2], "/captures/run 1/part.pcap"; got != want {
+			t.Errorf("capture directory %q produced %q, want %q", dir, got, want)
+		}
+	}
+}
+
 func TestBuildArgsHostWithoutPort(t *testing.T) {
 	got, err := BuildArgs([]string{"10.0.0.5"}, "out", 10)
 	if err != nil {

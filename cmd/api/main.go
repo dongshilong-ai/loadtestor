@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 
@@ -79,7 +80,8 @@ func main() {
 	}
 
 	router := api.NewRouterWithRuns(db, coord)
-	if err := http.ListenAndServe(":"+cfg.Port, router); err != nil {
+	addr := net.JoinHostPort(os.Getenv("LISTEN_HOST"), cfg.Port)
+	if err := http.ListenAndServe(addr, router); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
 }
