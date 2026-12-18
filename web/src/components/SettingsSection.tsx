@@ -1,6 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 import AddIcon from "@mui/icons-material/Add";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import {
   Alert,
   Box,
@@ -26,12 +33,21 @@ import {
   Typography,
 } from "@mui/material";
 import { api } from "../api";
-import type { UserTestResult, WorkerUser, WorkerUserInput } from "../types";
+import type {
+  ImportResult,
+  UserTestResult,
+  WorkerUser,
+  WorkerUserInput,
+} from "../types";
 import { errorMessage, type NotifyFn, useNotifier } from "../notify";
 import type { ChipColor } from "./StateChip";
 import SectionHeader from "./SectionHeader";
 
 const PROTOCOLS = ["fix", "bin"];
+
+const CSV_TEMPLATE = `name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled
+fix-user-1,10.0.0.1:9000,fix,secret,SENDER,TARGET,true
+bin-user-1,10.0.0.2:9000,bin,pw,,,false`;
 
 function statusMeta(user: WorkerUser): { label: string; color: ChipColor } {
   if (user.in_use_by) return { label: `In use by ${user.in_use_by}`, color: "warning" };
@@ -286,6 +302,12 @@ export default function SettingsSection() {
     user: WorkerUser | null;
     result: UserTestResult | null;
   }>({ open: false, user: null, result: null });
+  const [importOpen, setImportOpen] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [importError, setImportError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { notify, node } = useNotifier();
 
   const load = async () => {
@@ -327,6 +349,52 @@ export default function SettingsSection() {
     }
   };
 
+  const closeImport = () => {
+    setImportOpen(false);
+    setCsvText("");
+    setImportResult(null);
+    setImportError("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const openImport = () => {
+    setCsvText("");
+    setImportResult(null);
+    setImportError("");
+    setImportOpen(true);
+  };
+
+  const onFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      setCsvText(await file.text());
+      setImportResult(null);
+      setImportError("");
+    } catch (err) {
+      setImportError(errorMessage(err));
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const runImport = async () => {
+    const csv = csvText.trim();
+    if (!csv) return;
+    setImporting(true);
+    setImportError("");
+    setImportResult(null);
+    try {
+      const result = await api.importUsers(csv);
+      setImportResult(result);
+      await load();
+    } catch (err) {
+      setImportError(errorMessage(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <Box>
       <SectionHeader
@@ -334,16 +402,25 @@ export default function SettingsSection() {
         title="Settings"
         subtitle="Worker users and credentials for FIX/BIN sessions"
         action={
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => {
-              setEditing(null);
-              setDialogOpen(true);
-            }}
-          >
-            New user
-          </Button>
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="outlined"
+              startIcon={<UploadFileIcon />}
+              onClick={openImport}
+            >
+              Import CSV
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => {
+                setEditing(null);
+                setDialogOpen(true);
+              }}
+            >
+              New user
+            </Button>
+          </Stack>
         }
       />
 
@@ -448,6 +525,87 @@ export default function SettingsSection() {
         result={testState.result}
         onClose={() => setTestState({ open: false, user: null, result: null })}
       />
+
+      <Dialog open={importOpen} onClose={closeImport} maxWidth="md" fullWidth>
+        <DialogTitle>Import worker users</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <Typography variant="body2" color="text.secondary">
+              Paste CSV below or choose a file. Columns are case-insensitive and may be in
+              any order when a header row is present.
+            </Typography>
+            <Typography
+              variant="body2"
+              sx={{ fontFamily: "monospace", fontSize: 12, wordBreak: "break-all" }}
+            >
+              name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled
+            </Typography>
+            <Box>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                hidden
+                onChange={onFileChange}
+              />
+              <Button
+                variant="outlined"
+                startIcon={<UploadFileIcon />}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Choose .csv file
+              </Button>
+            </Box>
+            <TextField
+              label="CSV"
+              value={csvText}
+              onChange={(event) => setCsvText(event.target.value)}
+              fullWidth
+              multiline
+              minRows={8}
+              placeholder={CSV_TEMPLATE}
+              InputProps={{ sx: { fontFamily: "monospace", fontSize: 13 } }}
+            />
+            {importError && <Alert severity="error">{importError}</Alert>}
+            {importResult && (
+              <Alert severity={importResult.failed > 0 ? "warning" : "success"}>
+                Imported {importResult.imported} users
+                {importResult.failed > 0 ? ` · ${importResult.failed} failed` : ""}.
+              </Alert>
+            )}
+            {importResult && importResult.errors.length > 0 && (
+              <TableContainer sx={{ maxHeight: 220 }}>
+                <Table size="small" stickyHeader>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>CSV line</TableCell>
+                      <TableCell>Error</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {importResult.errors.map((row) => (
+                      <TableRow key={`${row.row}-${row.error}`}>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{row.row}</TableCell>
+                        <TableCell>{row.error}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeImport}>Close</Button>
+          <Button
+            variant="contained"
+            onClick={() => void runImport()}
+            disabled={importing || csvText.trim() === ""}
+          >
+            {importing ? "Importing..." : "Import"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {node}
     </Box>

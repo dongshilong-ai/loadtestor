@@ -158,6 +158,17 @@ export interface UserTestResult {
   steps: UserTestStep[];
 }
 
+export interface ImportRowError {
+  row: number;
+  error: string;
+}
+
+export interface ImportResult {
+  imported: number;
+  failed: number;
+  errors: ImportRowError[];
+}
+
 export interface CreateRunResult {
   run: Run;
   job?: string;

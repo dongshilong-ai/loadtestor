@@ -1,6 +1,7 @@
 import type {
   CreateRunInput,
   CreateRunResult,
+  ImportResult,
   Plan,
   PlanInput,
   Rule,
@@ -33,6 +34,35 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 
   const res = await fetch(path, init);
+  const text = await res.text();
+
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    if (data && typeof data === "object" && "error" in data) {
+      const err = (data as { error?: unknown }).error;
+      if (typeof err === "string" && err) message = err;
+    }
+    throw new ApiError(message);
+  }
+
+  return data as T;
+}
+
+async function requestText<T>(method: string, path: string, body: string): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: { "Content-Type": "text/csv" },
+    body,
+  });
   const text = await res.text();
 
   let data: unknown = null;
@@ -98,4 +128,6 @@ export const api = {
   deleteUser: (id: string) => request<void>("DELETE", `/api/v1/worker-users/${id}`),
   testUser: (id: string) =>
     request<UserTestResult>("POST", `/api/v1/worker-users/${id}/test`),
+  importUsers: (csv: string) =>
+    requestText<ImportResult>("POST", "/api/v1/worker-users/import", csv),
 };
