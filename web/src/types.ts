@@ -158,6 +158,19 @@ export interface UserTestResult {
   steps: UserTestStep[];
 }
 
+export interface UserTestRow extends UserTestResult {
+  user_id: string;
+  name: string;
+  protocol: string;
+}
+
+export interface TestAllUsersResult {
+  total: number;
+  passed: number;
+  failed: number;
+  results: UserTestRow[];
+}
+
 export interface ImportRowError {
   row: number;
   error: string;

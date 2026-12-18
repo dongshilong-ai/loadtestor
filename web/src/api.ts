@@ -7,6 +7,7 @@ import type {
   Rule,
   RuleInput,
   Run,
+  TestAllUsersResult,
   UserTestResult,
   WorkerUser,
   WorkerUserInput,
@@ -128,6 +129,8 @@ export const api = {
   deleteUser: (id: string) => request<void>("DELETE", `/api/v1/worker-users/${id}`),
   testUser: (id: string) =>
     request<UserTestResult>("POST", `/api/v1/worker-users/${id}/test`),
+  testAllUsers: () =>
+    request<TestAllUsersResult>("POST", "/api/v1/worker-users/test-all"),
   importUsers: (csv: string) =>
     requestText<ImportResult>("POST", "/api/v1/worker-users/import", csv),
 };

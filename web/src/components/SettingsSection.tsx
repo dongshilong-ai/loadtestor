@@ -8,6 +8,7 @@ import {
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 import AddIcon from "@mui/icons-material/Add";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
+import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import {
   Alert,
   Box,
@@ -30,12 +31,16 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { api } from "../api";
 import type {
   ImportResult,
+  TestAllUsersResult,
   UserTestResult,
+  UserTestRow,
+  UserTestStep,
   WorkerUser,
   WorkerUserInput,
 } from "../types";
@@ -291,12 +296,114 @@ function TestResultDialog({
   );
 }
 
+function StepChip({ step }: { step: UserTestStep | undefined }) {
+  if (!step) {
+    return <Chip size="small" label="—" variant="outlined" />;
+  }
+  return (
+    <Tooltip title={step.detail || step.status}>
+      <Chip size="small" label={step.status} color={stepColor(step.status)} />
+    </Tooltip>
+  );
+}
+
+function TestAllDialog({
+  open,
+  result,
+  onClose,
+}: {
+  open: boolean;
+  result: TestAllUsersResult | null;
+  onClose: () => void;
+}) {
+  const severity =
+    !result || result.failed === 0 ? "success" : result.passed === 0 ? "error" : "warning";
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Test all worker users</DialogTitle>
+      <DialogContent>
+        {result && (
+          <Stack spacing={2}>
+            <Alert severity={severity}>
+              {result.passed} passed, {result.failed} failed
+            </Alert>
+            <TableContainer sx={{ maxHeight: 420 }}>
+              <Table size="small" stickyHeader>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>User</TableCell>
+                    <TableCell>Protocol</TableCell>
+                    <TableCell>Connectivity</TableCell>
+                    <TableCell>Login</TableCell>
+                    <TableCell>Logoff</TableCell>
+                    <TableCell>Overall</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {result.results.map((row: UserTestRow) => {
+                    const stepFor = (name: string) =>
+                      row.steps.find((step) => step.name === name);
+                    return (
+                      <TableRow key={row.user_id} hover>
+                        <TableCell sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                          {row.name}
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            label={row.protocol.toUpperCase()}
+                            color={row.protocol === "bin" ? "secondary" : "primary"}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <StepChip step={stepFor("Connectivity")} />
+                        </TableCell>
+                        <TableCell>
+                          <StepChip step={stepFor("Login")} />
+                        </TableCell>
+                        <TableCell>
+                          <StepChip step={stepFor("Logoff")} />
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            size="small"
+                            label={row.ok ? "Pass" : "Fail"}
+                            color={row.ok ? "success" : "error"}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {result.results.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6}>
+                        <Typography color="text.secondary">No users to test.</Typography>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 export default function SettingsSection() {
   const [users, setUsers] = useState<WorkerUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<WorkerUser | null>(null);
   const [testing, setTesting] = useState(false);
+  const [testingAll, setTestingAll] = useState(false);
+  const [allOpen, setAllOpen] = useState(false);
+  const [allResult, setAllResult] = useState<TestAllUsersResult | null>(null);
   const [testState, setTestState] = useState<{
     open: boolean;
     user: WorkerUser | null;
@@ -346,6 +453,19 @@ export default function SettingsSection() {
       notify(errorMessage(err), "error");
     } finally {
       setTesting(false);
+    }
+  };
+
+  const testAll = async () => {
+    setTestingAll(true);
+    try {
+      const result = await api.testAllUsers();
+      setAllResult(result);
+      setAllOpen(true);
+    } catch (err) {
+      notify(errorMessage(err), "error");
+    } finally {
+      setTestingAll(false);
     }
   };
 
@@ -431,6 +551,17 @@ export default function SettingsSection() {
           </Typography>
           {loading && <CircularProgress size={18} />}
           {testing && <CircularProgress size={18} />}
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={
+              testingAll ? <CircularProgress size={16} /> : <FactCheckOutlinedIcon />
+            }
+            onClick={() => void testAll()}
+            disabled={users.length === 0 || testingAll}
+          >
+            Test all users
+          </Button>
         </Box>
         <TableContainer>
           <Table size="small">
@@ -524,6 +655,12 @@ export default function SettingsSection() {
         user={testState.user}
         result={testState.result}
         onClose={() => setTestState({ open: false, user: null, result: null })}
+      />
+
+      <TestAllDialog
+        open={allOpen}
+        result={allResult}
+        onClose={() => setAllOpen(false)}
       />
 
       <Dialog open={importOpen} onClose={closeImport} maxWidth="md" fullWidth>
