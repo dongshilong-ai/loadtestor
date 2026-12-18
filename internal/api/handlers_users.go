@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"example.com/loadtest/internal/sessiontest"
@@ -468,4 +469,71 @@ func (h *handlers) testWorkerUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": ok, "steps": steps})
+}
+
+// runUserTest is a seam so the bulk-test handler can be exercised without a
+// live endpoint.
+var runUserTest = sessiontest.Test
+
+type userTestResult struct {
+	UserID   string             `json:"user_id"`
+	Name     string             `json:"name"`
+	Protocol string             `json:"protocol"`
+	OK       bool               `json:"ok"`
+	Steps    []sessiontest.Step `json:"steps"`
+}
+
+type testAllUsersResponse struct {
+	Total   int              `json:"total"`
+	Passed  int              `json:"passed"`
+	Failed  int              `json:"failed"`
+	Results []userTestResult `json:"results"`
+}
+
+// testAllWorkerUsers validates every configured user's connectivity, login and
+// logoff (bounded concurrency) and returns per-user results.
+func (h *handlers) testAllWorkerUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.store.ListUsers(r.Context())
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	results := make([]userTestResult, len(users))
+	sem := make(chan struct{}, 5)
+	var wg sync.WaitGroup
+	for i, u := range users {
+		wg.Add(1)
+		go func(i int, u store.WorkerUser) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			steps := runUserTest(r.Context(), sessiontest.Target{
+				Name:         u.Name,
+				Endpoint:     u.Endpoint,
+				Protocol:     u.Protocol,
+				Password:     u.Password,
+				SenderCompID: u.SenderCompID,
+				TargetCompID: u.TargetCompID,
+			}, 5*time.Second)
+			ok := true
+			for _, s := range steps {
+				if s.Status == "fail" {
+					ok = false
+					break
+				}
+			}
+			results[i] = userTestResult{UserID: u.ID, Name: u.Name, Protocol: u.Protocol, OK: ok, Steps: steps}
+		}(i, u)
+	}
+	wg.Wait()
+
+	resp := testAllUsersResponse{Total: len(users), Results: results}
+	for _, res := range results {
+		if res.OK {
+			resp.Passed++
+		} else {
+			resp.Failed++
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
