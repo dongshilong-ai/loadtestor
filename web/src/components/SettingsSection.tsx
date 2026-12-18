@@ -1,0 +1,455 @@
+import { useEffect, useState, type FormEvent } from "react";
+import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
+import AddIcon from "@mui/icons-material/Add";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  MenuItem,
+  Paper,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { api } from "../api";
+import type { UserTestResult, WorkerUser, WorkerUserInput } from "../types";
+import { errorMessage, type NotifyFn, useNotifier } from "../notify";
+import type { ChipColor } from "./StateChip";
+import SectionHeader from "./SectionHeader";
+
+const PROTOCOLS = ["fix", "bin"];
+
+function statusMeta(user: WorkerUser): { label: string; color: ChipColor } {
+  if (user.in_use_by) return { label: `In use by ${user.in_use_by}`, color: "warning" };
+  if (!user.enabled) return { label: "Disabled", color: "default" };
+  if (user.status === "AVAILABLE") return { label: "Available", color: "success" };
+  if (user.status === "IN_USE") return { label: "In use", color: "warning" };
+  return { label: user.status || "Unknown", color: "default" };
+}
+
+function stepColor(status: string): ChipColor {
+  switch (status) {
+    case "ok":
+      return "success";
+    case "fail":
+      return "error";
+    case "skipped":
+      return "default";
+    default:
+      return "default";
+  }
+}
+
+function UserDialog({
+  open,
+  user,
+  onClose,
+  onSaved,
+  notify,
+}: {
+  open: boolean;
+  user: WorkerUser | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+  notify: NotifyFn;
+}) {
+  const [name, setName] = useState("");
+  const [endpoint, setEndpoint] = useState("");
+  const [protocol, setProtocol] = useState("fix");
+  const [password, setPassword] = useState("");
+  const [senderCompID, setSenderCompID] = useState("");
+  const [targetCompID, setTargetCompID] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(user?.name ?? "");
+    setEndpoint(user?.endpoint ?? "");
+    setProtocol(user?.protocol === "bin" ? "bin" : "fix");
+    setPassword("");
+    setSenderCompID(user?.sender_comp_id ?? "");
+    setTargetCompID(user?.target_comp_id ?? "");
+    setEnabled(user?.enabled ?? true);
+  }, [open, user]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim() || !endpoint.trim()) {
+      notify("Name and endpoint are required", "error");
+      return;
+    }
+    if (!user && !password) {
+      notify("Password is required for a new user", "error");
+      return;
+    }
+    const input: WorkerUserInput = {
+      name: name.trim(),
+      endpoint: endpoint.trim(),
+      protocol,
+      sender_comp_id: senderCompID.trim(),
+      target_comp_id: targetCompID.trim(),
+      enabled,
+    };
+    if (password) input.password = password;
+
+    setSubmitting(true);
+    try {
+      if (user) {
+        await api.updateUser(user.id, input);
+        notify("User saved");
+      } else {
+        await api.createUser(input);
+        notify("User created");
+      }
+      await onSaved();
+    } catch (err) {
+      notify(errorMessage(err), "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <Box component="form" onSubmit={submit}>
+        <DialogTitle>{user ? "Edit worker user" : "New worker user"}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <TextField
+              label="Name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              size="small"
+              required
+              fullWidth
+            />
+            <TextField
+              label="Endpoint"
+              value={endpoint}
+              onChange={(event) => setEndpoint(event.target.value)}
+              size="small"
+              required
+              fullWidth
+              placeholder="10.0.0.1:9000"
+              helperText="host:port"
+            />
+            <TextField
+              select
+              label="Protocol"
+              value={protocol}
+              onChange={(event) => setProtocol(event.target.value)}
+              size="small"
+              fullWidth
+            >
+              {PROTOCOLS.map((value) => (
+                <MenuItem key={value} value={value}>
+                  {value.toUpperCase()}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="Password"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              size="small"
+              fullWidth
+              required={!user}
+              placeholder={user ? "leave blank to keep" : ""}
+              helperText={
+                user
+                  ? "Leave blank to keep the existing password."
+                  : "Stored securely; never shown again."
+              }
+            />
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+              <TextField
+                label="SenderCompId"
+                value={senderCompID}
+                onChange={(event) => setSenderCompID(event.target.value)}
+                size="small"
+                fullWidth
+                helperText="Needed for FIX logon test"
+              />
+              <TextField
+                label="TargetCompId"
+                value={targetCompID}
+                onChange={(event) => setTargetCompID(event.target.value)}
+                size="small"
+                fullWidth
+                helperText="Needed for FIX logon test"
+              />
+            </Stack>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={enabled}
+                  onChange={(event) => setEnabled(event.target.checked)}
+                />
+              }
+              label="Enabled"
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="contained" disabled={submitting}>
+            {submitting ? "Saving..." : "Save"}
+          </Button>
+        </DialogActions>
+      </Box>
+    </Dialog>
+  );
+}
+
+function TestResultDialog({
+  open,
+  user,
+  result,
+  onClose,
+}: {
+  open: boolean;
+  user: WorkerUser | null;
+  result: UserTestResult | null;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Validation{user ? ` - ${user.name}` : ""}</DialogTitle>
+      <DialogContent>
+        {result && (
+          <Stack spacing={2}>
+            <Alert severity={result.ok ? "success" : "error"}>
+              {result.ok ? "All checks passed" : "One or more checks failed"}
+            </Alert>
+            <Stack spacing={1.5}>
+              {result.steps.map((step) => (
+                <Paper
+                  key={step.name}
+                  variant="outlined"
+                  sx={{ p: 1.5, borderRadius: 2 }}
+                >
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <Typography fontWeight={600} sx={{ flexGrow: 1 }}>
+                      {step.name}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={step.status}
+                      color={stepColor(step.status)}
+                    />
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">
+                    {step.detail}
+                  </Typography>
+                </Paper>
+              ))}
+            </Stack>
+            <Alert severity="info">
+              FIX login/logoff are skipped without Sender/Target comp IDs. BIN
+              authentication is not configured yet, so its login/logoff may also be
+              skipped.
+            </Alert>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export default function SettingsSection() {
+  const [users, setUsers] = useState<WorkerUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<WorkerUser | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testState, setTestState] = useState<{
+    open: boolean;
+    user: WorkerUser | null;
+    result: UserTestResult | null;
+  }>({ open: false, user: null, result: null });
+  const { notify, node } = useNotifier();
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      setUsers(await api.listUsers());
+    } catch (err) {
+      notify(errorMessage(err), "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const remove = async (user: WorkerUser) => {
+    if (!window.confirm(`Delete worker user "${user.name}"?`)) return;
+    try {
+      await api.deleteUser(user.id);
+      notify("User deleted");
+      await load();
+    } catch (err) {
+      notify(errorMessage(err), "error");
+    }
+  };
+
+  const test = async (user: WorkerUser) => {
+    setTesting(true);
+    try {
+      const result = await api.testUser(user.id);
+      setTestState({ open: true, user, result });
+    } catch (err) {
+      notify(errorMessage(err), "error");
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <Box>
+      <SectionHeader
+        icon={<SettingsOutlinedIcon />}
+        title="Settings"
+        subtitle="Worker users and credentials for FIX/BIN sessions"
+        action={
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={() => {
+              setEditing(null);
+              setDialogOpen(true);
+            }}
+          >
+            New user
+          </Button>
+        }
+      />
+
+      <Paper elevation={2} sx={{ borderRadius: 2, overflow: "hidden" }}>
+        <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
+          <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
+            Worker users
+          </Typography>
+          {loading && <CircularProgress size={18} />}
+          {testing && <CircularProgress size={18} />}
+        </Box>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Name</TableCell>
+                <TableCell>Endpoint</TableCell>
+                <TableCell>Protocol</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Enabled</TableCell>
+                <TableCell align="right">Actions</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {users.map((user) => {
+                const status = statusMeta(user);
+                return (
+                  <TableRow key={user.id} hover>
+                    <TableCell sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                      {user.name}
+                    </TableCell>
+                    <TableCell sx={{ fontFamily: "monospace", whiteSpace: "nowrap" }}>
+                      {user.endpoint}
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        label={user.protocol.toUpperCase()}
+                        variant="outlined"
+                        color={user.protocol === "bin" ? "secondary" : "primary"}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Chip size="small" label={status.label} color={status.color} />
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        label={user.enabled ? "Enabled" : "Disabled"}
+                        color={user.enabled ? "success" : "default"}
+                        variant={user.enabled ? "filled" : "outlined"}
+                      />
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setEditing(user);
+                          setDialogOpen(true);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button size="small" onClick={() => void test(user)}>
+                        Test
+                      </Button>
+                      <Button size="small" color="error" onClick={() => void remove(user)}>
+                        Delete
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {!loading && users.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <Typography color="text.secondary">
+                      No worker users yet. Add one to provide FIX/BIN credentials.
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Paper>
+
+      <UserDialog
+        open={dialogOpen}
+        user={editing}
+        notify={notify}
+        onClose={() => setDialogOpen(false)}
+        onSaved={async () => {
+          setDialogOpen(false);
+          await load();
+        }}
+      />
+
+      <TestResultDialog
+        open={testState.open}
+        user={testState.user}
+        result={testState.result}
+        onClose={() => setTestState({ open: false, user: null, result: null })}
+      />
+
+      {node}
+    </Box>
+  );
+}

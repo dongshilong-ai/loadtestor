@@ -29,6 +29,7 @@ export interface Run {
   name: string;
   mix_id: string;
   plan_name: string;
+  protocol?: string;
   state: string;
   target_messages: number;
   target_rate: number;
@@ -114,11 +115,47 @@ export interface PlanInput {
 export interface CreateRunInput {
   name: string;
   plan_id: string;
+  protocol: string;
   target_messages: number;
   worker_count: number;
   rate_per_worker: number;
   endpoints: string[];
   seed: number;
+}
+
+export interface WorkerUser {
+  id: string;
+  name: string;
+  endpoint: string;
+  protocol: string;
+  enabled: boolean;
+  status: string;
+  in_use_by: string;
+  lease_expires_at?: string | null;
+  has_password: boolean;
+  sender_comp_id: string;
+  target_comp_id: string;
+}
+
+export interface WorkerUserInput {
+  name: string;
+  endpoint: string;
+  protocol: string;
+  password?: string;
+  sender_comp_id?: string;
+  target_comp_id?: string;
+  enabled?: boolean;
+}
+
+export interface UserTestStep {
+  name: string;
+  status: string;
+  detail: string;
+}
+
+export interface UserTestResult {
+  ok: boolean;
+  steps: UserTestStep[];
 }
 
 export interface CreateRunResult {

@@ -42,6 +42,7 @@ export default function RunLauncher({
   const [plans, setPlans] = useState<Plan[]>([]);
   const [planId, setPlanId] = useState("");
   const [name, setName] = useState("");
+  const [protocol, setProtocol] = useState("fix");
   const [target, setTarget] = useState("1M");
   const [workers, setWorkers] = useState("4");
   const [ratePerWorker, setRatePerWorker] = useState("500");
@@ -53,6 +54,7 @@ export default function RunLauncher({
   useEffect(() => {
     if (!open) return;
     setName("");
+    setProtocol("fix");
     setTarget("1M");
     setWorkers("4");
     setRatePerWorker("500");
@@ -115,6 +117,7 @@ export default function RunLauncher({
       const result = await api.createRun({
         name: name.trim(),
         plan_id: planId,
+        protocol,
         target_messages: targetNum,
         worker_count: workerNum,
         rate_per_worker: ratePerWorkerNum,
@@ -152,15 +155,33 @@ export default function RunLauncher({
                 </MenuItem>
               ))}
             </TextField>
-            <TextField
-              label="Name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              size="small"
-              fullWidth
-              required
-              placeholder="friday-smoke"
-            />
+            <Box
+              sx={{
+                display: "grid",
+                gap: 2,
+                gridTemplateColumns: { xs: "1fr", sm: "2fr 1fr" },
+              }}
+            >
+              <TextField
+                label="Name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                size="small"
+                required
+                placeholder="friday-smoke"
+              />
+              <TextField
+                select
+                label="Protocol"
+                value={protocol}
+                onChange={(event) => setProtocol(event.target.value)}
+                size="small"
+                required
+              >
+                <MenuItem value="fix">FIX</MenuItem>
+                <MenuItem value="bin">BIN</MenuItem>
+              </TextField>
+            </Box>
             <Box
               sx={{
                 display: "grid",

@@ -163,6 +163,11 @@ function RunDetailView({
           <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" useFlexGap>
             <Typography variant="h5">{run.name}</Typography>
             <StateChip state={currentState} />
+            <Chip
+              size="small"
+              variant="outlined"
+              label={(run.protocol ?? "fix").toUpperCase()}
+            />
           </Stack>
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
             {run.id}

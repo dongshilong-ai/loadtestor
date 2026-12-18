@@ -6,6 +6,9 @@ import type {
   Rule,
   RuleInput,
   Run,
+  UserTestResult,
+  WorkerUser,
+  WorkerUserInput,
   RunDetail,
   RunEvent,
   RunStatus,
@@ -86,4 +89,13 @@ export const api = {
   stopRun: (id: string) => request<Run>("POST", `/api/v1/runs/${id}/stop`),
   listEvents: (id: string, limit = 50) =>
     request<RunEvent[]>("GET", `/api/v1/runs/${id}/events?limit=${limit}`),
+
+  listUsers: () => request<WorkerUser[]>("GET", "/api/v1/worker-users"),
+  createUser: (input: WorkerUserInput) =>
+    request<WorkerUser>("POST", "/api/v1/worker-users", input),
+  updateUser: (id: string, input: WorkerUserInput) =>
+    request<WorkerUser>("PUT", `/api/v1/worker-users/${id}`, input),
+  deleteUser: (id: string) => request<void>("DELETE", `/api/v1/worker-users/${id}`),
+  testUser: (id: string) =>
+    request<UserTestResult>("POST", `/api/v1/worker-users/${id}/test`),
 };

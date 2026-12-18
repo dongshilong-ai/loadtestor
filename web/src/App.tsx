@@ -3,6 +3,7 @@ import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import MenuIcon from "@mui/icons-material/Menu";
 import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
+import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 import {
   AppBar,
   Box,
@@ -22,8 +23,9 @@ import TemplatesSection from "./components/TemplatesSection";
 import PlansSection from "./components/PlansSection";
 import RunsSection from "./components/RunsSection";
 import RunLauncher from "./components/RunLauncher";
+import SettingsSection from "./components/SettingsSection";
 
-type Section = "templates" | "plans" | "runs";
+type Section = "templates" | "plans" | "runs" | "settings";
 
 const DRAWER_WIDTH = 248;
 
@@ -31,6 +33,7 @@ const NAV_ITEMS: { key: Section; label: string; icon: ReactNode }[] = [
   { key: "templates", label: "Templates", icon: <DescriptionOutlinedIcon /> },
   { key: "plans", label: "Plans", icon: <AccountTreeOutlinedIcon /> },
   { key: "runs", label: "Runs", icon: <PlayCircleOutlineIcon /> },
+  { key: "settings", label: "Settings", icon: <SettingsOutlinedIcon /> },
 ];
 
 export default function App() {
@@ -180,6 +183,7 @@ export default function App() {
             refreshKey={runsRefreshKey}
           />
         )}
+        {section === "settings" && <SettingsSection />}
       </Box>
 
       <RunLauncher
