@@ -39,14 +39,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{- define "loadtest.workerSecretName" -}}
-{{- if .Values.worker.existingSecret -}}
-{{- .Values.worker.existingSecret -}}
-{{- else -}}
-{{- printf "%s-worker-credentials" (include "loadtest.fullname" .) -}}
-{{- end -}}
-{{- end -}}
-
 {{- define "loadtest.workerConfigName" -}}
 {{ printf "%s-worker-config" (include "loadtest.fullname" .) }}
 {{- end -}}

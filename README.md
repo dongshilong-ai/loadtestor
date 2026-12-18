@@ -32,6 +32,10 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
 - **Work slices**: a run is split into claimable slices (plan id, username, endpoint, message
   range, rate). Workers atomically claim a slice, process it, mark it done, and **exit when
   no slices remain**.
+- **Worker users**: configured in **Settings** (name, endpoint, protocol, password, optional
+  FIX comp IDs). A worker claims a slice, identifies its protocol, **leases an available
+  matching user**, processes, then releases the user. If no user is available it releases the
+  slice and exits immediately.
 - **Single-clock turnaround**: send and receive are captured on the same pod NIC, so no
   cross-host clock skew.
 - **Bounded storage**: pcap is parsed in waves and deleted; only Parquet records + aggregates
@@ -46,6 +50,7 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
 | **Plan** | A weighted mix of templates (pure content; no load settings). |
 | **Run** | A plan + `target_messages` + `worker_count` + `rate_per_worker` → derived `target_rate` and `duration`. Work is split into slices. |
 | **Slice** | A claimable unit carrying plan id, username, endpoint, message range and rate. |
+| **Worker user** | A configured credential (name, endpoint `host:port`, protocol FIX/BIN, password, optional FIX sender/target comp IDs) leased exclusively by a worker while it processes a slice. |
 | **Stats** | Per protocol (FIX / BIN): mean, min, max, p50/p80/p90/p99 turnaround. |
 
 ---
@@ -107,28 +112,27 @@ make web-build   # cd web && npm ci && npm run build
 
 ### 3. Define a test in the UI
 
-1. **Templates** → *New template* (e.g. `35=D|11={ClOrdID}|55={Symbol}|38={Qty}`) and add rules
+1. **Settings** → *New user*: name, endpoint (`host:port`), protocol (FIX/BIN), password, and
+   optional FIX sender/target comp IDs. Use **Test** to validate connectivity / login / logoff.
+2. **Templates** → *New template* (e.g. `35=D|11={ClOrdID}|55={Symbol}|38={Qty}`) and add rules
    (`ClOrdID` = Increase, `Symbol` = Random from list, `Qty` = Random from range). For
    cancel/amend, add an `OrigClOrdID` rule of type **Reference previous order**.
-2. **Plans** → create a weighted mix of templates. Use **Lifecycle preview** to see
+3. **Plans** → create a weighted mix of templates. Use **Lifecycle preview** to see
    New → Cancel/Amend references.
-3. **Runs** → *New run*: pick the plan, enter **target messages** (accepts `300M`, `1.5m`,
-   `250k`), worker count, rate per worker, and endpoints. Launch.
-4. **Runs → View** shows start/end, duration, messages, shards, events, and **FIX/BIN**
+4. **Runs** → *New run*: pick the plan, protocol (FIX/BIN), **target messages** (accepts
+   `300M`, `1.5m`, `250k`), worker count, rate per worker, and endpoints. Launch.
+5. **Runs → View** shows start/end, duration, messages, shards, events, and **FIX/BIN**
    turnaround stats; the plan page lists its runs.
 
 ### 4. Run a worker locally
 
-Create a password file and a worker config (the slice supplies plan/user/endpoint; the config
-supplies the password file location and API URL):
+Create a worker config that points at the API and the run (worker users come from Settings):
 
 ```bash
-printf 's3cr3t\n' > /tmp/pw.txt
 cat > /tmp/worker.json <<'JSON'
 {
   "apiBaseUrl": "http://localhost:8080",
   "runId": "<RUN_ID>",
-  "passwordFile": "/tmp/pw.txt",
   "mode": "simulate",
   "pollIntervalSeconds": 1,
   "requestTimeoutSeconds": 10,
@@ -139,8 +143,9 @@ JSON
 POD_NAME=worker-1 WORKER_CONFIG=/tmp/worker.json go run ./cmd/worker
 ```
 
-The worker claims slices until none remain, then exits `0`. Start several with different
-`POD_NAME`s to simulate multiple workers.
+Each worker claims a slice, identifies its protocol, leases an available matching user from
+Settings, processes, releases the user, and exits when no slices (or no user) remain. Start
+several with different `POD_NAME`s to simulate multiple workers.
 
 ### 5. Check progress
 
@@ -174,9 +179,10 @@ helm upgrade --install loadtest ./deploy/helm/loadtest --namespace loadtest \
 
 The chart renders a **worker Job** with `completions`/`parallelism = worker.replicas` (only
 when `worker.runId` is set), a shared **ConfigMap** (`worker.json`, mounted at
-`/etc/loadtest/worker.json`), a **password Secret** (mounted at
-`/etc/loadtest/secrets/password`), an optional RWX **PVC**, and an optional **tcpdump
-sidecar**. Workers drain the slice queue and exit, so the Job completes automatically.
+`/etc/loadtest/worker.json`), an optional RWX **PVC**, and an optional **tcpdump sidecar**.
+Worker credentials come from **Settings** (per user, stored in PostgreSQL) and are leased via
+the API, so no shared password Secret is required. Workers drain the slice queue and exit, so
+the Job completes automatically.
 
 ```bash
 kubectl port-forward svc/loadtest-api 8080:80 -n loadtest
@@ -211,12 +217,17 @@ See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all v
 | `GET/POST/PUT/DELETE /api/v1/plans` | Plans (weighted mixes) |
 | `GET /api/v1/plans/{id}/runs` | Runs for a plan |
 | `POST /api/v1/plans/{id}/preview` | Lifecycle preview (New → Cancel/Amend references) |
-| `POST /api/v1/runs` | Launch a run (`plan_id`, `target_messages`, `worker_count`, `rate_per_worker`, `endpoints`, `seed`, `username`) |
+| `POST /api/v1/runs` | Launch a run (`plan_id`, `protocol`, `target_messages`, `worker_count`, `rate_per_worker`, `endpoints`, `seed`, `username`) |
 | `GET /api/v1/runs`, `GET /api/v1/runs/{id}` | Runs / run detail (incl. FIX+BIN stats) |
 | `GET /api/v1/runs/{id}/status`, `POST /api/v1/runs/{id}/stop` | Status / stop |
 | `POST /api/v1/runs/{id}/slices/claim` | Claim the next unprocessed slice (`204` when none) |
 | `POST /api/v1/runs/{id}/slices/{slice_id}/complete` | Mark a slice `DONE`/`FAILED` |
 | `GET /api/v1/runs/{id}/slices/status` | Processed / pending / done counts + percent |
+| `POST /api/v1/runs/{id}/slices/{slice_id}/release` | Requeue a claimed slice (worker had no user) |
+| `GET/POST /api/v1/worker-users`, `GET/PUT/DELETE /api/v1/worker-users/{id}` | Configured worker users (password is write-only) |
+| `POST /api/v1/worker-users/claim` | Lease an available user for a protocol (internal to workers) |
+| `POST /api/v1/worker-users/{id}/release` | Release a leased user |
+| `POST /api/v1/worker-users/{id}/test` | Validate connectivity / login / logoff |
 | `POST /api/v1/runs/{id}/stats` | Upsert per-protocol stats (`protocol: FIX\|BIN`) |
 | `GET /api/v1/runs/{id}/events` | Run events |
 | `GET /healthz` | Liveness/readiness |
@@ -241,8 +252,9 @@ TEST_PG_DSN='postgres://localhost:5432/loadtest_test?sslmode=disable' go test ./
 
 **Built:** control plane + UI (templates/rules/plans/runs, lifecycle preview, FIX/BIN stats),
 deterministic generation incl. cross-message `ref` rules, run planning and run-owned load,
-work-slice claim queue + status, claim-loop worker, client-go orchestrator (and a no-op
-local mode), and the Helm chart.
+work-slice claim queue + status, claim-loop worker, configurable **worker users with
+per-protocol leasing** and credential **validation** (connectivity / FIX login / logoff),
+client-go orchestrator (and a no-op local mode), and the Helm chart.
 
 **Designed / next:**
 - `mode: live` worker processing wired to the in-house FIX/LME **Session** client (currently
@@ -251,6 +263,12 @@ local mode), and the Helm chart.
   pipeline). Stats shown in the demo are illustrative until this lands.
 - Per-slice capture endpoint filtering; retention/cleanup; `kind` integration test; scale
   runbook.
+
+**Validation & credential notes:** credential testing covers TCP **connectivity** for both
+protocols; **FIX** login/logoff is a minimal FIX 4.2 logon test (requires sender/target comp
+IDs; no TLS/initiator). **BIN** login/logoff are skipped until the in-house binary session
+client is wired. Worker passwords are stored in PostgreSQL (protect database access); update
+a user with a blank password to keep the existing one.
 
 **Operational notes:** the shared PVC must be `ReadWriteMany` when multiple workers mount it;
 worker passwords belong in a Secret (not a ConfigMap); the worker ServiceAccount has no

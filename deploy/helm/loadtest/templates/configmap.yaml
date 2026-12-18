@@ -7,13 +7,12 @@ metadata:
     app.kubernetes.io/component: worker
 data:
   # Shared config file mounted at /etc/loadtest/worker.json in every worker pod.
-  # The work slice supplies plan id, username and endpoint; the password is read
-  # from the mounted Secret file referenced below.
+  # Workers lease the plan/user/endpoint + password for the slice's protocol via
+  # the API (configured in Settings); only API and run metadata live here.
   worker.json: |
 {{ dict
   "apiBaseUrl" (include "loadtest.workerApiBase" .)
   "runId" .Values.worker.runId
-  "passwordFile" "/etc/loadtest/secrets/password"
   "mode" .Values.worker.mode
   "pollIntervalSeconds" (int .Values.worker.pollIntervalSeconds)
   "requestTimeoutSeconds" (int .Values.worker.requestTimeoutSeconds)

@@ -39,11 +39,8 @@ worker:
   simulateMaxMessages: 1000
   pollIntervalSeconds: 2
   requestTimeoutSeconds: 15
-  # Shared password used by workers to log on to the target endpoint. Stored in a
-  # Secret and mounted at /etc/loadtest/secrets/password; the work slice supplies
-  # plan id, username and endpoint.
-  password: "changeme"
-  existingSecret: ""
+  # Worker credentials are configured in Settings (per user) and leased via the
+  # API; no shared password Secret is needed.
   # Defaults to http://<release>-loadtest-api:<api.service.port>
   apiBaseUrl: ""
   command: ["/worker"]

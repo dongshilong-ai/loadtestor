@@ -41,9 +41,6 @@ spec:
             - name: worker-config
               mountPath: /etc/loadtest
               readOnly: true
-            - name: worker-credentials
-              mountPath: /etc/loadtest/secrets
-              readOnly: true
             {{- if .Values.pvc.enabled }}
             - name: captures
               mountPath: /captures
@@ -75,9 +72,6 @@ spec:
         - name: worker-config
           configMap:
             name: {{ include "loadtest.workerConfigName" . }}
-        - name: worker-credentials
-          secret:
-            secretName: {{ include "loadtest.workerSecretName" . }}
         {{- if .Values.pvc.enabled }}
         - name: captures
           persistentVolumeClaim:
