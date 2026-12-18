@@ -114,8 +114,8 @@ make web-build   # cd web && npm ci && npm run build
 
 1. **Settings** → *New user* (or **Import CSV**): name, endpoint (`host:port`), protocol
    (FIX/BIN), password, and optional FIX sender/target comp IDs. CSV columns:
-   `name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled`. Use **Test** to
-   validate connectivity / login / logoff.
+   `name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled`. Use **Test** (or
+   **Test all users**) to validate connectivity / login / logoff.
 2. **Templates** → *New template* (e.g. `35=D|11={ClOrdID}|55={Symbol}|38={Qty}`) and add rules
    (`ClOrdID` = Increase, `Symbol` = Random from list, `Qty` = Random from range). For
    cancel/amend, add an `OrigClOrdID` rule of type **Reference previous order**.
@@ -231,6 +231,7 @@ See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all v
 | `POST /api/v1/worker-users/claim` | Lease an available user for a protocol (internal to workers) |
 | `POST /api/v1/worker-users/{id}/release` | Release a leased user |
 | `POST /api/v1/worker-users/{id}/test` | Validate connectivity / login / logoff |
+| `POST /api/v1/worker-users/test-all` | Validate every user (connectivity / login / logoff) |
 | `POST /api/v1/runs/{id}/stats` | Upsert per-protocol stats (`protocol: FIX\|BIN`) |
 | `GET /api/v1/runs/{id}/events` | Run events |
 | `GET /healthz` | Liveness/readiness |
