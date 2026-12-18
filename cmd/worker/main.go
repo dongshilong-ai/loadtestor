@@ -40,9 +40,9 @@ func runClaimWorker(path string) int {
 
 	var proc worker.Processor
 	if cfg.Mode == "live" {
-		proc = &worker.LiveProcessor{Password: password, MaxMessages: cfg.SimulateMaxMessages}
+		proc = &worker.LiveProcessor{MaxMessages: cfg.SimulateMaxMessages}
 	} else {
-		proc = &worker.SimulatedProcessor{Password: password, MaxMessages: cfg.SimulateMaxMessages}
+		proc = &worker.SimulatedProcessor{MaxMessages: cfg.SimulateMaxMessages}
 	}
 
 	runner := &worker.Runner{

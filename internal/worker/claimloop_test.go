@@ -13,6 +13,17 @@ type completeCall struct {
 	status  string
 }
 
+type userReleaseCall struct {
+	userID   string
+	workerID string
+}
+
+type sliceReleaseCall struct {
+	runID    string
+	sliceID  int64
+	workerID string
+}
+
 type fakeClaimer struct {
 	slices     []*Slice
 	index      int
@@ -21,6 +32,15 @@ type fakeClaimer struct {
 	claimCalls int
 	workerIDs  []string
 	completes  []completeCall
+
+	users          []*WorkerCred
+	userIndex      int
+	claimUserErrs  []error
+	userProtocols  []string
+	userWorkerIDs  []string
+	userReleases   []userReleaseCall
+	sliceReleases  []sliceReleaseCall
+	completeErrors []error
 }
 
 func (f *fakeClaimer) Claim(_ context.Context, workerID string) (*Slice, error) {
@@ -44,16 +64,52 @@ func (f *fakeClaimer) Claim(_ context.Context, workerID string) (*Slice, error) 
 
 func (f *fakeClaimer) Complete(_ context.Context, sliceID int64, status string) error {
 	f.completes = append(f.completes, completeCall{sliceID: sliceID, status: status})
+	if len(f.completeErrors) > 0 {
+		err := f.completeErrors[0]
+		f.completeErrors = f.completeErrors[1:]
+		return err
+	}
 	return nil
 }
 
+func (f *fakeClaimer) ClaimUser(_ context.Context, protocol, workerID string) (*WorkerCred, error) {
+	f.userProtocols = append(f.userProtocols, protocol)
+	f.userWorkerIDs = append(f.userWorkerIDs, workerID)
+	if len(f.claimUserErrs) > 0 {
+		err := f.claimUserErrs[0]
+		f.claimUserErrs = f.claimUserErrs[1:]
+		return nil, err
+	}
+	if f.userIndex >= len(f.users) {
+		return nil, nil
+	}
+	u := f.users[f.userIndex]
+	f.userIndex++
+	return u, nil
+}
+
+func (f *fakeClaimer) ReleaseUser(_ context.Context, userID, workerID string) error {
+	f.userReleases = append(f.userReleases, userReleaseCall{userID: userID, workerID: workerID})
+	return nil
+}
+
+func (f *fakeClaimer) ReleaseSlice(_ context.Context, runID string, sliceID int64, workerID string) error {
+	f.sliceReleases = append(f.sliceReleases, sliceReleaseCall{runID: runID, sliceID: sliceID, workerID: workerID})
+	return nil
+}
+
+type processCall struct {
+	slice Slice
+	user  WorkerCred
+}
+
 type fakeProcessor struct {
-	processed []Slice
+	processed []processCall
 	failIDs   map[int64]error
 }
 
-func (f *fakeProcessor) Process(_ context.Context, s Slice) error {
-	f.processed = append(f.processed, s)
+func (f *fakeProcessor) Process(_ context.Context, s Slice, u WorkerCred) error {
+	f.processed = append(f.processed, processCall{slice: s, user: u})
 	if err, ok := f.failIDs[s.ID]; ok {
 		return err
 	}
@@ -62,10 +118,12 @@ func (f *fakeProcessor) Process(_ context.Context, s Slice) error {
 
 func noSleep(context.Context, time.Duration) error { return nil }
 
-func TestRunnerProcessesUntilNoSlices(t *testing.T) {
-	s1 := Slice{ID: 1, PlanID: "p1", Username: "alice", Endpoint: "FIX", MessageStart: 0, MessageCount: 10}
-	s2 := Slice{ID: 2, PlanID: "p2", Username: "bob", Endpoint: "LME", MessageStart: 10, MessageCount: 5}
-	claimer := &fakeClaimer{slices: []*Slice{&s1, &s2}}
+func TestRunnerLeasesUserProcessesAndReleases(t *testing.T) {
+	s1 := Slice{ID: 1, RunID: "run-1", PlanID: "p1", Protocol: "fix", MessageStart: 0, MessageCount: 10}
+	s2 := Slice{ID: 2, RunID: "run-1", PlanID: "p2", Protocol: "fix", MessageStart: 10, MessageCount: 5}
+	u1 := &WorkerCred{ID: "user-1", Name: "alice", Endpoint: "fix:1", Protocol: "fix", Password: "pw1"}
+	u2 := &WorkerCred{ID: "user-2", Name: "bob", Endpoint: "fix:2", Protocol: "fix", Password: "pw2"}
+	claimer := &fakeClaimer{slices: []*Slice{&s1, &s2}, users: []*WorkerCred{u1, u2}}
 	proc := &fakeProcessor{}
 	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: proc, Sleep: noSleep}
 
@@ -79,11 +137,26 @@ func TestRunnerProcessesUntilNoSlices(t *testing.T) {
 	if claimer.claimCalls != 3 {
 		t.Errorf("claim calls = %d, want 3 (2 slices + empty)", claimer.claimCalls)
 	}
+	wantProtocols := []string{"fix", "fix"}
+	if len(claimer.userProtocols) != len(wantProtocols) {
+		t.Fatalf("ClaimUser protocols = %#v, want %#v", claimer.userProtocols, wantProtocols)
+	}
+	for i, want := range wantProtocols {
+		if claimer.userProtocols[i] != want {
+			t.Errorf("ClaimUser[%d] protocol = %q, want %q", i, claimer.userProtocols[i], want)
+		}
+		if claimer.userWorkerIDs[i] != "worker-1" {
+			t.Errorf("ClaimUser[%d] worker_id = %q, want worker-1", i, claimer.userWorkerIDs[i])
+		}
+	}
 	if len(proc.processed) != 2 {
 		t.Fatalf("processed slices = %d, want 2", len(proc.processed))
 	}
-	if proc.processed[0] != s1 || proc.processed[1] != s2 {
-		t.Errorf("processed slices = %#v, want [%#v %#v]", proc.processed, s1, s2)
+	if proc.processed[0].slice.ID != 1 || proc.processed[0].user.ID != "user-1" {
+		t.Errorf("processed[0] = %#v, want slice 1 with user-1", proc.processed[0])
+	}
+	if proc.processed[1].slice.ID != 2 || proc.processed[1].user.ID != "user-2" {
+		t.Errorf("processed[1] = %#v, want slice 2 with user-2", proc.processed[1])
 	}
 	wantCompletes := []completeCall{{sliceID: 1, status: "DONE"}, {sliceID: 2, status: "DONE"}}
 	if len(claimer.completes) != len(wantCompletes) {
@@ -94,17 +167,59 @@ func TestRunnerProcessesUntilNoSlices(t *testing.T) {
 			t.Errorf("complete[%d] = %#v, want %#v", i, claimer.completes[i], want)
 		}
 	}
-	for _, id := range claimer.workerIDs {
-		if id != "worker-1" {
-			t.Errorf("claimed with worker_id %q, want worker-1", id)
+	wantReleases := []userReleaseCall{
+		{userID: "user-1", workerID: "worker-1"},
+		{userID: "user-2", workerID: "worker-1"},
+	}
+	if len(claimer.userReleases) != len(wantReleases) {
+		t.Fatalf("user releases = %#v, want %#v", claimer.userReleases, wantReleases)
+	}
+	for i, want := range wantReleases {
+		if claimer.userReleases[i] != want {
+			t.Errorf("release[%d] = %#v, want %#v", i, claimer.userReleases[i], want)
 		}
 	}
 }
 
-func TestRunnerMarksFailedAndContinuesOnProcessorError(t *testing.T) {
-	s1 := Slice{ID: 1}
-	s2 := Slice{ID: 2}
-	claimer := &fakeClaimer{slices: []*Slice{&s1, &s2}}
+func TestRunnerReleasesSliceAndExitsWhenNoUserAvailable(t *testing.T) {
+	s1 := Slice{ID: 9, RunID: "run-1", Protocol: "fix"}
+	claimer := &fakeClaimer{slices: []*Slice{&s1}}
+	proc := &fakeProcessor{}
+	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: proc, Sleep: noSleep}
+
+	processed, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run error = %v, want nil", err)
+	}
+	if processed != 0 {
+		t.Errorf("processed = %d, want 0", processed)
+	}
+	if len(proc.processed) != 0 {
+		t.Errorf("processor calls = %d, want 0", len(proc.processed))
+	}
+	if len(claimer.completes) != 0 {
+		t.Errorf("completes = %#v, want none", claimer.completes)
+	}
+	want := []sliceReleaseCall{{runID: "run-1", sliceID: 9, workerID: "worker-1"}}
+	if len(claimer.sliceReleases) != len(want) {
+		t.Fatalf("slice releases = %#v, want %#v", claimer.sliceReleases, want)
+	}
+	for i := range want {
+		if claimer.sliceReleases[i] != want[i] {
+			t.Errorf("slice release[%d] = %#v, want %#v", i, claimer.sliceReleases[i], want[i])
+		}
+	}
+	if claimer.claimCalls != 1 {
+		t.Errorf("claim calls = %d, want 1", claimer.claimCalls)
+	}
+}
+
+func TestRunnerReleasesUserAndContinuesOnProcessorError(t *testing.T) {
+	s1 := Slice{ID: 1, RunID: "run-1", Protocol: "fix"}
+	s2 := Slice{ID: 2, RunID: "run-1", Protocol: "fix"}
+	u1 := &WorkerCred{ID: "user-1"}
+	u2 := &WorkerCred{ID: "user-2"}
+	claimer := &fakeClaimer{slices: []*Slice{&s1, &s2}, users: []*WorkerCred{u1, u2}}
 	proc := &fakeProcessor{failIDs: map[int64]error{1: errors.New("boom")}}
 	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: proc, Sleep: noSleep}
 
@@ -124,13 +239,74 @@ func TestRunnerMarksFailedAndContinuesOnProcessorError(t *testing.T) {
 			t.Errorf("complete[%d] = %#v, want %#v", i, claimer.completes[i], want)
 		}
 	}
+	wantReleases := []string{"user-1", "user-2"}
+	if len(claimer.userReleases) != len(wantReleases) {
+		t.Fatalf("user releases = %#v, want %#v", claimer.userReleases, wantReleases)
+	}
+	for i, want := range wantReleases {
+		if claimer.userReleases[i].userID != want {
+			t.Errorf("release[%d] user = %q, want %q", i, claimer.userReleases[i].userID, want)
+		}
+	}
+}
+
+func TestRunnerRoutesSliceProtocolToUserClaim(t *testing.T) {
+	s1 := Slice{ID: 1, RunID: "run-1", Protocol: "bin"}
+	u1 := &WorkerCred{ID: "user-1", Protocol: "bin"}
+	claimer := &fakeClaimer{slices: []*Slice{&s1}, users: []*WorkerCred{u1}}
+	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: &fakeProcessor{}, Sleep: noSleep}
+
+	if _, err := runner.Run(context.Background()); err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	if len(claimer.userProtocols) != 1 || claimer.userProtocols[0] != "bin" {
+		t.Fatalf("ClaimUser protocols = %#v, want [bin]", claimer.userProtocols)
+	}
+}
+
+func TestRunnerDefaultsEmptyProtocolToFix(t *testing.T) {
+	s1 := Slice{ID: 1, RunID: "run-1"}
+	u1 := &WorkerCred{ID: "user-1"}
+	claimer := &fakeClaimer{slices: []*Slice{&s1}, users: []*WorkerCred{u1}}
+	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: &fakeProcessor{}, Sleep: noSleep}
+
+	if _, err := runner.Run(context.Background()); err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	if len(claimer.userProtocols) != 1 || claimer.userProtocols[0] != "fix" {
+		t.Fatalf("ClaimUser protocols = %#v, want [fix]", claimer.userProtocols)
+	}
+}
+
+func TestRunnerReleasesUserWhenCompleteFails(t *testing.T) {
+	s1 := Slice{ID: 1, RunID: "run-1", Protocol: "fix"}
+	u1 := &WorkerCred{ID: "user-1"}
+	claimer := &fakeClaimer{
+		slices:         []*Slice{&s1},
+		users:          []*WorkerCred{u1},
+		completeErrors: []error{errors.New("api down")},
+	}
+	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: &fakeProcessor{}, Sleep: noSleep}
+
+	processed, err := runner.Run(context.Background())
+	if err == nil {
+		t.Fatal("Run = nil error, want error")
+	}
+	if processed != 0 {
+		t.Errorf("processed = %d, want 0", processed)
+	}
+	if len(claimer.userReleases) != 1 || claimer.userReleases[0].userID != "user-1" {
+		t.Errorf("user releases = %#v, want one release for user-1", claimer.userReleases)
+	}
 }
 
 func TestRunnerRetriesTransientClaimError(t *testing.T) {
-	s1 := Slice{ID: 1}
+	s1 := Slice{ID: 1, RunID: "run-1", Protocol: "fix"}
+	u1 := &WorkerCred{ID: "user-1"}
 	claimer := &fakeClaimer{
 		errs:   []error{errors.New("temporary")},
 		slices: []*Slice{&s1},
+		users:  []*WorkerCred{u1},
 	}
 	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: &fakeProcessor{}, Sleep: noSleep}
 
@@ -182,21 +358,22 @@ func TestRunnerRespectsCancelledContext(t *testing.T) {
 }
 
 func TestSimulatedProcessorCapsWorkAndHonoursContext(t *testing.T) {
-	proc := &SimulatedProcessor{Password: "secret", MaxMessages: 3}
-	if err := proc.Process(context.Background(), Slice{MessageCount: 100}); err != nil {
+	proc := &SimulatedProcessor{MaxMessages: 3}
+	cred := WorkerCred{ID: "user-1", Name: "alice", Endpoint: "fix:1", Protocol: "fix", Password: "secret"}
+	if err := proc.Process(context.Background(), Slice{MessageCount: 100}, cred); err != nil {
 		t.Fatalf("Process error: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := proc.Process(ctx, Slice{MessageCount: 100}); !errors.Is(err, context.Canceled) {
+	if err := proc.Process(ctx, Slice{MessageCount: 100}, cred); !errors.Is(err, context.Canceled) {
 		t.Errorf("Process error = %v, want context.Canceled", err)
 	}
 }
 
 func TestLiveProcessorNotConfigured(t *testing.T) {
 	proc := &LiveProcessor{}
-	err := proc.Process(context.Background(), Slice{ID: 1})
+	err := proc.Process(context.Background(), Slice{ID: 1}, WorkerCred{ID: "user-1"})
 	if err == nil {
 		t.Fatal("Process = nil error, want not-configured error")
 	}
