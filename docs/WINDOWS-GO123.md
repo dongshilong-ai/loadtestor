@@ -1,5 +1,7 @@
 # Windows 内网 PoC 操作指南
 
+> 本文适用于本机安装 PostgreSQL 服务端的情况。通过 oc port-forward 使用远程库时，请改看 [OpenShift 启动指南](WINDOWS-OPENSHIFT-ZH.md)。
+
 ## 第一次启动
 
 1. 把整个 ZIP 解压到本机可写的短目录，如 `D:\dev`。不要在压缩包预览里直接双击。进入 `loadtestor-intranet`，确认能同时看到 `start-dev.cmd`、`go.mod`、`vendor` 和 `web\dist`。
@@ -47,7 +49,7 @@ Invoke-RestMethod "http://127.0.0.1:8080/api/v1/runs/$id/slices/status"
 
 ## 使用已有 PostgreSQL 服务
 
-如果内网只提供数据库连接，请跳过一键脚本，直接启动 API。
+OpenShift 端口转发场景可直接用 [start-oc.cmd](../start-oc.cmd)。其他已有数据库连接可按以下方式手动启动 API。
 使用专用空库，并确保账号可在目标 schema 建表、建索引及更新表结构。
 通过内网批准的凭据管理方式设置 `PG_DSN`，遵循公司的 TLS 配置。
 下面的命令适用于已解压的离线包。

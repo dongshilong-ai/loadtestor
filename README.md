@@ -1,11 +1,13 @@
 ## Windows 内网一键启动
 
-1. 在装有 **Go 1.23.4** 和 **PostgreSQL 15.20 服务端** 的 Windows x64 开发机上，把整个 ZIP 解压到可写的短路径，例如 `D:\dev`。
-2. 打开解压出的 `loadtestor-intranet` 文件夹，双击 **[start-dev.cmd](start-dev.cmd)**。首次编译需要一点时间，完成后会自动打开 [管理页面](http://127.0.0.1:8080/)。
-3. 用完双击 **[stop-dev.cmd](stop-dev.cmd)**。本地数据保存在 `.local` 中，下次用同一账号启动即可接着用。
+解压完整 ZIP，打开包含 `go.mod` 的目录。已包含离线依赖和编译好的前端。按数据库的位置选择入口。
 
-已包含 Go 离线依赖、编译好的前端和 Windows 启停脚本。无需联网、安装 Node.js 或手动建库。
-本分支用于单机 PoC，默认仅允许本机访问。**[中文操作指南和常见问题](docs/WINDOWS-GO123.md)** 包含端口调整、模拟任务和日志位置。
+| 场景 | 入口 | 操作指南 |
+|---|---|---|
+| PostgreSQL 在 OpenShift，通过端口转发连接 | 双击 [start-oc.cmd](start-oc.cmd)，首次配置后可直接重启 | [OpenShift 启动、转发、模拟任务和状态查询](docs/WINDOWS-OPENSHIFT-ZH.md) |
+| 本机安装了 PostgreSQL 15.20 服务端，需要独立本地开发库 | 双击 [start-dev.cmd](start-dev.cmd)，用完双击 [stop-dev.cmd](stop-dev.cmd) | [本机数据库指南](docs/WINDOWS-GO123.md) |
+
+使用 Windows x64、Go 1.23.4。默认页面为 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)。请保留本机 `.local` 并避免共享其内容。
 
 ---
 
