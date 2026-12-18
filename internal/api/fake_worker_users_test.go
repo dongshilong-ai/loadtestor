@@ -16,6 +16,16 @@ func (f *fakeStore) CreateUser(_ context.Context, u store.WorkerUser) error {
 	return nil
 }
 
+func (f *fakeStore) CreateUsers(_ context.Context, users []store.WorkerUser) error {
+	for _, u := range users {
+		if u.Status == "" {
+			u.Status = "AVAILABLE"
+		}
+		f.users[u.ID] = u
+	}
+	return nil
+}
+
 func (f *fakeStore) ListUsers(context.Context) ([]store.WorkerUser, error) {
 	out := make([]store.WorkerUser, 0, len(f.users))
 	for _, u := range f.users {

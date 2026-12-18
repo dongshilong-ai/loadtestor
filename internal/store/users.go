@@ -85,6 +85,45 @@ func (db *DB) CreateUser(ctx context.Context, u WorkerUser) error {
 	return nil
 }
 
+// CreateUsers inserts every user in a single transaction. Either all rows are
+// written or none are.
+func (db *DB) CreateUsers(ctx context.Context, users []WorkerUser) error {
+	if len(users) == 0 {
+		return nil
+	}
+	protocols := make([]string, len(users))
+	for i, u := range users {
+		protocol, ok := NormalizeUserProtocol(u.Protocol)
+		if !ok {
+			return fmt.Errorf("invalid protocol %q", u.Protocol)
+		}
+		protocols[i] = protocol
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin worker users insert: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for i, u := range users {
+		status := u.Status
+		if status == "" {
+			status = "AVAILABLE"
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO worker_users(id,name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled,status,in_use_by,lease_expires_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			u.ID, u.Name, u.Endpoint, protocols[i], u.Password, nullIfEmpty(u.SenderCompID),
+			nullIfEmpty(u.TargetCompID), u.Enabled, status, nullIfEmpty(u.InUseBy), u.LeaseExpiresAt)
+		if err != nil {
+			return fmt.Errorf("insert worker user %s: %w", u.ID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit worker users insert: %w", err)
+	}
+	return nil
+}
+
 func (db *DB) GetUser(ctx context.Context, id string) (WorkerUser, error) {
 	u, err := scanUser(db.Pool.QueryRow(ctx, `SELECT `+userColumns+` FROM worker_users WHERE id=$1`, id))
 	if err != nil {

@@ -229,3 +229,56 @@ func TestWorkerUserClaimSkipsDisabled(t *testing.T) {
 		t.Fatal("claimed a disabled user")
 	}
 }
+
+func TestCreateUsersBulk(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	cleanUsers(t, db)
+
+	users := []WorkerUser{
+		{ID: randomUUID(t), Name: "bulk-a", Endpoint: "h:1", Protocol: "fix", Password: "p1", Enabled: true, Status: "AVAILABLE"},
+		{ID: randomUUID(t), Name: "bulk-b", Endpoint: "h:2", Protocol: "lme", Password: "p2", Enabled: false, Status: "AVAILABLE"},
+		{ID: randomUUID(t), Name: "bulk-c", Endpoint: "h:3", Protocol: "bin", Password: "p3", Enabled: true},
+	}
+	if err := db.CreateUsers(ctx, users); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := db.ListUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != len(users) {
+		t.Fatalf("got %d users, want %d: %+v", len(list), len(users), list)
+	}
+	if list[0].Name != "bulk-a" || list[1].Name != "bulk-b" || list[2].Name != "bulk-c" {
+		t.Fatalf("users not ordered by name: %+v", list)
+	}
+	if list[1].Protocol != "bin" {
+		t.Fatalf("bulk-b protocol = %q, want bin", list[1].Protocol)
+	}
+	if list[2].Status != "AVAILABLE" {
+		t.Fatalf("bulk-c status = %q, want AVAILABLE", list[2].Status)
+	}
+	if list[2].Password != "p3" || !list[2].Enabled {
+		t.Fatalf("bulk-c = %+v", list[2])
+	}
+}
+
+func TestCreateUsersAllOrNothing(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	cleanUsers(t, db)
+
+	existing := WorkerUser{ID: randomUUID(t), Name: "existing", Endpoint: "h:1", Protocol: "fix", Password: "p", Enabled: true}
+	if err := db.CreateUser(ctx, existing); err != nil {
+		t.Fatal(err)
+	}
+	fresh := WorkerUser{ID: randomUUID(t), Name: "fresh", Endpoint: "h:2", Protocol: "fix", Password: "p", Enabled: true}
+	if err := db.CreateUsers(ctx, []WorkerUser{fresh, existing}); err == nil {
+		t.Fatal("expected duplicate id error")
+	}
+	if _, err := db.GetUser(ctx, fresh.ID); err != ErrNotFound {
+		t.Fatalf("fresh user leaked after rollback: err = %v", err)
+	}
+}

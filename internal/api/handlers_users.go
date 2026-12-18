@@ -1,12 +1,24 @@
 package api
 
 import (
+	"bytes"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"example.com/loadtest/internal/sessiontest"
 	"example.com/loadtest/internal/store"
+)
+
+const (
+	maxUserImportBytes = 2 << 20
+	maxUserImportRows  = 5000
 )
 
 const workerUserLease = 30 * time.Minute
@@ -144,6 +156,177 @@ func (h *handlers) createWorkerUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, userViewOf(rec))
+}
+
+type importUserError struct {
+	Row   int    `json:"row"`
+	Error string `json:"error"`
+}
+
+type importUsersResponse struct {
+	Imported int               `json:"imported"`
+	Failed   int               `json:"failed"`
+	Errors   []importUserError `json:"errors"`
+}
+
+func validEndpoint(raw string) bool {
+	host, portRaw, err := net.SplitHostPort(strings.TrimSpace(raw))
+	if err != nil || host == "" {
+		return false
+	}
+	port, err := strconv.Atoi(portRaw)
+	if err != nil || port < 1 || port > 65535 {
+		return false
+	}
+	return true
+}
+
+func parseEnabled(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "0", "false", "no", "n":
+		return false
+	default:
+		return true
+	}
+}
+
+// importHeaderMap indexes a header row by lower-cased column name. It reports
+// whether the row is a header, which requires both "name" and "endpoint".
+func importHeaderMap(row []string) (map[string]int, bool) {
+	idx := make(map[string]int, len(row))
+	for i, cell := range row {
+		name := strings.ToLower(strings.TrimSpace(cell))
+		if _, ok := idx[name]; !ok {
+			idx[name] = i
+		}
+	}
+	_, hasName := idx["name"]
+	_, hasEndpoint := idx["endpoint"]
+	return idx, hasName && hasEndpoint
+}
+
+func importUserFromRow(row []string, header map[string]int, hasHeader bool) (store.WorkerUser, string) {
+	cell := func(i int) string {
+		if i >= len(row) {
+			return ""
+		}
+		return strings.TrimSpace(row[i])
+	}
+	byName := func(name string) string {
+		i, ok := header[name]
+		if !ok {
+			return ""
+		}
+		return cell(i)
+	}
+
+	var name, endpoint, protocol, password, sender, target, enabledRaw string
+	if hasHeader {
+		name, endpoint, protocol, password = byName("name"), byName("endpoint"), byName("protocol"), byName("password")
+		sender, target, enabledRaw = byName("sender_comp_id"), byName("target_comp_id"), byName("enabled")
+	} else {
+		name, endpoint, protocol, password = cell(0), cell(1), cell(2), cell(3)
+		sender, target, enabledRaw = cell(4), cell(5), cell(6)
+	}
+
+	if name == "" {
+		return store.WorkerUser{}, "name is required"
+	}
+	if !validEndpoint(endpoint) {
+		return store.WorkerUser{}, "endpoint must be host:port"
+	}
+	protocol, ok := store.NormalizeUserProtocol(protocol)
+	if !ok {
+		return store.WorkerUser{}, "protocol must be fix or bin"
+	}
+	if password == "" {
+		return store.WorkerUser{}, "password is required"
+	}
+	id, err := newUUID()
+	if err != nil {
+		return store.WorkerUser{}, "could not generate id"
+	}
+	return store.WorkerUser{
+		ID:           id,
+		Name:         name,
+		Endpoint:     endpoint,
+		Protocol:     protocol,
+		Password:     password,
+		SenderCompID: sender,
+		TargetCompID: target,
+		Enabled:      parseEnabled(enabledRaw),
+		Status:       "AVAILABLE",
+	}, ""
+}
+
+func (h *handlers) importWorkerUsers(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUserImportBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "csv body exceeds 2MB")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "read csv: "+err.Error())
+		return
+	}
+
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.FieldsPerRecord = -1
+	var records [][]string
+	var lines []int
+	for {
+		rec, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "parse csv: "+err.Error())
+			return
+		}
+		line, _ := reader.FieldPos(0)
+		records = append(records, rec)
+		lines = append(lines, line)
+	}
+
+	resp := importUsersResponse{Errors: []importUserError{}}
+	if len(records) == 0 {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	header, hasHeader := importHeaderMap(records[0])
+	start := 0
+	if hasHeader {
+		start = 1
+	}
+	dataRows := records[start:]
+	if len(dataRows) > maxUserImportRows {
+		writeError(w, http.StatusBadRequest,
+			fmt.Sprintf("too many rows: %d (max %d)", len(dataRows), maxUserImportRows))
+		return
+	}
+
+	valid := make([]store.WorkerUser, 0, len(dataRows))
+	for i, row := range dataRows {
+		u, msg := importUserFromRow(row, header, hasHeader)
+		if msg != "" {
+			resp.Failed++
+			resp.Errors = append(resp.Errors, importUserError{Row: lines[start+i], Error: msg})
+			continue
+		}
+		valid = append(valid, u)
+	}
+
+	if len(valid) > 0 {
+		if err := h.store.CreateUsers(r.Context(), valid); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
+	resp.Imported = len(valid)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *handlers) getWorkerUser(w http.ResponseWriter, r *http.Request) {

@@ -44,6 +44,7 @@ type Store interface {
 	SliceStatus(ctx context.Context, runID string) (store.SliceStatus, error)
 
 	CreateUser(ctx context.Context, u store.WorkerUser) error
+	CreateUsers(ctx context.Context, users []store.WorkerUser) error
 	ListUsers(ctx context.Context) ([]store.WorkerUser, error)
 	GetUser(ctx context.Context, id string) (store.WorkerUser, error)
 	UpdateUser(ctx context.Context, u store.WorkerUser) error

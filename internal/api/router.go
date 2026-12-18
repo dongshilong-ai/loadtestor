@@ -48,6 +48,7 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 
 	mux.HandleFunc("GET /api/v1/worker-users", h.listWorkerUsers)
 	mux.HandleFunc("POST /api/v1/worker-users", h.createWorkerUser)
+	mux.HandleFunc("POST /api/v1/worker-users/import", h.importWorkerUsers)
 	mux.HandleFunc("POST /api/v1/worker-users/claim", h.claimWorkerUser)
 	mux.HandleFunc("GET /api/v1/worker-users/{id}", h.getWorkerUser)
 	mux.HandleFunc("PUT /api/v1/worker-users/{id}", h.updateWorkerUser)
