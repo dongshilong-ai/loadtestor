@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useState,
@@ -49,6 +50,18 @@ import type { ChipColor } from "./StateChip";
 const QUICK_SIZES = ["10K", "100K", "1M", "10M", "300M"];
 
 type Proto = "fix" | "bin";
+
+interface EndpointTraffic {
+  endpoint: string;
+  users: Array<{ id: string; name: string; protocol: Proto }>;
+  totalRate: number;
+  fixUsers: number;
+  binUsers: number;
+  fixRate: number;
+  binRate: number;
+  totalBits: number | null;
+  totalMessages: number | null;
+}
 
 function normalizeProtocol(value?: string | null): Proto | null {
   if (!value) return null;
@@ -286,6 +299,10 @@ function UserPane({
                       checked={selectedIds.includes(user.id)}
                       onChange={() => onToggle(user.id)}
                       inputProps={{ "aria-label": user.name }}
+                      disabled={
+                        !selectedIds.includes(user.id) &&
+                        selectedIds.length >= required
+                      }
                     />
                     <Box sx={{ flexGrow: 1, minWidth: 0 }}>
                       <Typography variant="body2" fontWeight={600} noWrap>
@@ -547,6 +564,18 @@ export default function RunLauncher({
   const requiredFix = fixActive ? Math.max(0, Math.floor(fixWorkersValue)) : 0;
   const requiredBin = binActive ? Math.max(0, Math.floor(binWorkersValue)) : 0;
 
+  useEffect(() => {
+    setFixUserIds((current) =>
+      current.length > requiredFix ? current.slice(0, requiredFix) : current,
+    );
+  }, [requiredFix]);
+
+  useEffect(() => {
+    setBinUserIds((current) =>
+      current.length > requiredBin ? current.slice(0, requiredBin) : current,
+    );
+  }, [requiredBin]);
+
   const availableFix = fixUsers.filter(isAvailable);
   const availableBin = binUsers.filter(isAvailable);
 
@@ -563,17 +592,111 @@ export default function RunLauncher({
         : `Select at least ${requiredBin} Binary users (${binUserIds.length} selected).`
       : "";
 
-  const selectedIdSet = useMemo(
-    () => new Set([...fixUserIds, ...binUserIds]),
-    [fixUserIds, binUserIds],
-  );
-  const selectedUsers = useMemo(
-    () => users.filter((user) => selectedIdSet.has(user.id)),
-    [users, selectedIdSet],
-  );
+  const endpointTraffic = useMemo<EndpointTraffic[]>(() => {
+    const userById = new Map(users.map((user) => [user.id, user]));
+    type Assigned = {
+      user: WorkerUser;
+      protocol: Proto;
+      ratePerWorker: number;
+      avg: number | undefined;
+      scheduled: number | null;
+    };
+    const assigned: Assigned[] = [];
+
+    const collect = (
+      ids: string[],
+      proto: Proto,
+      required: number,
+      ratePerWorker: number,
+      protocolEstimate: ProtocolEstimate | undefined,
+    ) => {
+      const effective = ids.slice(0, required);
+      const count = protocolEstimate?.messages ?? null;
+      effective.forEach((id, index) => {
+        const user = userById.get(id);
+        if (!user) return;
+        let scheduled: number | null = null;
+        if (count !== null && required > 0) {
+          const base = Math.floor(count / required);
+          const remainder = count % required;
+          scheduled = base + (index < remainder ? 1 : 0);
+        }
+        assigned.push({
+          user,
+          protocol: proto,
+          ratePerWorker,
+          avg: protocolEstimate?.avg_message_bytes,
+          scheduled,
+        });
+      });
+    };
+
+    if (fixActive) {
+      collect(fixUserIds, "fix", requiredFix, fixRateValue, estimate?.by_protocol.FIX);
+    }
+    if (binActive) {
+      collect(binUserIds, "bin", requiredBin, binRateValue, estimate?.by_protocol.BIN);
+    }
+
+    const grouped = new Map<string, EndpointTraffic>();
+    for (const item of assigned) {
+      const endpoint = item.user.endpoint;
+      let group = grouped.get(endpoint);
+      if (!group) {
+        group = {
+          endpoint,
+          users: [],
+          totalRate: 0,
+          fixUsers: 0,
+          binUsers: 0,
+          fixRate: 0,
+          binRate: 0,
+          totalBits: null,
+          totalMessages: null,
+        };
+        grouped.set(endpoint, group);
+      }
+      group.users.push({
+        id: item.user.id,
+        name: item.user.name,
+        protocol: item.protocol,
+      });
+      group.totalRate += item.ratePerWorker;
+      if (item.protocol === "fix") {
+        group.fixUsers += 1;
+        group.fixRate += item.ratePerWorker;
+      } else {
+        group.binUsers += 1;
+        group.binRate += item.ratePerWorker;
+      }
+      if (item.scheduled !== null) {
+        group.totalMessages = (group.totalMessages ?? 0) + item.scheduled;
+      }
+      if (item.avg !== undefined) {
+        group.totalBits =
+          (group.totalBits ?? 0) + item.ratePerWorker * (item.avg + 54) * 8;
+      }
+    }
+
+    return Array.from(grouped.values()).sort((a, b) =>
+      a.endpoint.localeCompare(b.endpoint),
+    );
+  }, [
+    users,
+    fixActive,
+    binActive,
+    fixUserIds,
+    binUserIds,
+    requiredFix,
+    requiredBin,
+    fixRateValue,
+    binRateValue,
+    estimate,
+  ]);
+
   const derivedEndpoints = useMemo(
-    () => Array.from(new Set(selectedUsers.map((user) => user.endpoint))),
-    [selectedUsers],
+    () => endpointTraffic.map((group) => group.endpoint),
+    [endpointTraffic],
   );
 
   const previousSeeds = useMemo(() => {
@@ -594,8 +717,10 @@ export default function RunLauncher({
   const binConfigValid =
     !binActive ||
     (Number.isInteger(binWorkersValue) && binWorkersValue > 0 && binRateValue > 0);
-  const fixUsersValid = !fixActive || (fixConfigValid && fixUserIds.length >= fixWorkersValue);
-  const binUsersValid = !binActive || (binConfigValid && binUserIds.length >= binWorkersValue);
+  const fixUsersValid =
+    !fixActive || (fixConfigValid && fixUserIds.length === requiredFix);
+  const binUsersValid =
+    !binActive || (binConfigValid && binUserIds.length === requiredBin);
 
   const canLaunch =
     !loading &&
@@ -620,10 +745,17 @@ export default function RunLauncher({
       : "";
 
   const toggleUser = (proto: Proto, id: string) => {
+    const limit = proto === "fix" ? requiredFix : requiredBin;
     const setter = proto === "fix" ? setFixUserIds : setBinUserIds;
-    setter((current) =>
-      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
-    );
+    setter((current) => {
+      if (current.includes(id)) {
+        return current.filter((entry) => entry !== id);
+      }
+      if (limit <= 0 || current.length >= limit) {
+        return current;
+      }
+      return [...current, id];
+    });
   };
 
   const randomSelect = () => {
@@ -1080,25 +1212,158 @@ export default function RunLauncher({
                 </Box>
               </Stack>
 
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mt: 2 }}>
-                <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>
-                  Derived endpoints ({derivedEndpoints.length})
-                </Typography>
-                {derivedEndpoints.length > 0 ? (
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {derivedEndpoints.map((endpoint) => (
-                      <Chip
-                        key={endpoint}
-                        size="small"
-                        variant="outlined"
-                        label={endpoint}
-                      />
-                    ))}
-                  </Stack>
-                ) : (
-                  <Typography variant="body2" color="text.secondary">
-                    Select users to derive endpoints for the execution.
+              <Paper variant="outlined" sx={{ mt: 2, borderRadius: 2, overflow: "hidden" }}>
+                <Box
+                  sx={{
+                    px: 2,
+                    py: 1.5,
+                    bgcolor: "grey.50",
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Typography variant="subtitle2" fontWeight={700}>
+                    Per-endpoint traffic ({endpointTraffic.length}{" "}
+                    {endpointTraffic.length === 1 ? "endpoint" : "endpoints"})
                   </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Aggregated from the selected users.
+                  </Typography>
+                </Box>
+                {endpointTraffic.length === 0 ? (
+                  <Box sx={{ p: 2 }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Select users to calculate per-endpoint traffic.
+                    </Typography>
+                  </Box>
+                ) : (
+                  endpointTraffic.map((group, index) => {
+                    const rateParts: string[] = [];
+                    if (group.fixUsers > 0) {
+                      rateParts.push(
+                        `${protocolLabel("fix")} ${group.fixUsers} × ${formatNum(fixRateValue)}/s = ${formatNum(group.fixRate)}/s`,
+                      );
+                    }
+                    if (group.binUsers > 0) {
+                      rateParts.push(
+                        `${protocolLabel("bin")} ${group.binUsers} × ${formatNum(binRateValue)}/s = ${formatNum(group.binRate)}/s`,
+                      );
+                    }
+                    return (
+                      <Fragment key={group.endpoint}>
+                        <Box sx={{ px: 2, py: 1.5 }}>
+                          <Stack
+                            direction={{ xs: "column", md: "row" }}
+                            spacing={2}
+                            alignItems={{ md: "center" }}
+                          >
+                            <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                              <Stack
+                                direction="row"
+                                alignItems="center"
+                                spacing={1}
+                                flexWrap="wrap"
+                                useFlexGap
+                              >
+                                <Typography
+                                  variant="body2"
+                                  fontWeight={700}
+                                  sx={{
+                                    fontFamily: "monospace",
+                                    wordBreak: "break-all",
+                                  }}
+                                >
+                                  {group.endpoint}
+                                </Typography>
+                                <Chip
+                                  size="small"
+                                  variant="outlined"
+                                  label={`${group.users.length} ${
+                                    group.users.length === 1 ? "user" : "users"
+                                  }`}
+                                />
+                              </Stack>
+                              <Stack
+                                direction="row"
+                                spacing={0.75}
+                                flexWrap="wrap"
+                                useFlexGap
+                                sx={{ mt: 0.75 }}
+                              >
+                                {group.users.map((user) => (
+                                  <Chip
+                                    key={user.id}
+                                    size="small"
+                                    label={`${user.name} · ${protocolLabel(user.protocol)}`}
+                                  />
+                                ))}
+                              </Stack>
+                            </Box>
+                            <Box
+                              sx={{
+                                display: "grid",
+                                gap: 1.5,
+                                gridTemplateColumns: {
+                                  xs: "1fr",
+                                  sm: "repeat(3, minmax(120px, auto))",
+                                },
+                                minWidth: { md: 360 },
+                              }}
+                            >
+                              <Box>
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  sx={{ display: "block" }}
+                                >
+                                  Target rate
+                                </Typography>
+                                <Typography variant="body2" fontWeight={700}>
+                                  {formatNum(group.totalRate)}/s
+                                </Typography>
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  sx={{ display: "block" }}
+                                >
+                                  {rateParts.join(" · ")}
+                                </Typography>
+                              </Box>
+                              <Box>
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  sx={{ display: "block" }}
+                                >
+                                  Bandwidth
+                                </Typography>
+                                <Typography variant="body2" fontWeight={700}>
+                                  {group.totalBits === null
+                                    ? "—"
+                                    : formatBitrate(group.totalBits)}
+                                </Typography>
+                              </Box>
+                              <Box>
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  sx={{ display: "block" }}
+                                >
+                                  Scheduled messages
+                                </Typography>
+                                <Typography variant="body2" fontWeight={700}>
+                                  {group.totalMessages === null
+                                    ? "—"
+                                    : formatNum(group.totalMessages)}
+                                </Typography>
+                              </Box>
+                            </Box>
+                          </Stack>
+                        </Box>
+                        {index < endpointTraffic.length - 1 && <Divider />}
+                      </Fragment>
+                    );
+                  })
                 )}
               </Paper>
             </Box>
