@@ -779,6 +779,7 @@ export default function RunLauncher({
                       size="small"
                       disabled={!fixActive}
                       inputProps={{ min: 1, step: 1 }}
+                      helperText="concurrent workers"
                       sx={{ flex: 1 }}
                     />
                     <TextField
@@ -824,6 +825,7 @@ export default function RunLauncher({
                       size="small"
                       disabled={!binActive}
                       inputProps={{ min: 1, step: 1 }}
+                      helperText="concurrent workers"
                       sx={{ flex: 1 }}
                     />
                     <TextField
