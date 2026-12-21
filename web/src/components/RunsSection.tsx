@@ -193,10 +193,30 @@ function RunDetailView({
         </Button>
       </Stack>
 
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Rate: <strong>{formatNum(run.rate_per_worker)}/worker</strong> ×{" "}
-        {run.worker_count} workers = <strong>{formatNum(run.target_rate)}/s</strong>
-      </Typography>
+      {run.fix_workers > 0 || run.bin_workers > 0 ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {run.fix_workers > 0 && (
+            <>
+              {protocolLabel("fix")}: <strong>{run.fix_workers}</strong> ×{" "}
+              <strong>{formatNum(run.fix_rate_per_worker)}</strong>/s ={" "}
+              <strong>{formatNum(run.fix_workers * run.fix_rate_per_worker)}</strong>/s
+            </>
+          )}
+          {run.fix_workers > 0 && run.bin_workers > 0 && " · "}
+          {run.bin_workers > 0 && (
+            <>
+              {protocolLabel("bin")}: <strong>{run.bin_workers}</strong> ×{" "}
+              <strong>{formatNum(run.bin_rate_per_worker)}</strong>/s ={" "}
+              <strong>{formatNum(run.bin_workers * run.bin_rate_per_worker)}</strong>/s
+            </>
+          )}
+        </Typography>
+      ) : (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Rate: <strong>{formatNum(run.rate_per_worker)}/worker</strong> ×{" "}
+          {run.worker_count} workers = <strong>{formatNum(run.target_rate)}/s</strong>
+        </Typography>
+      )}
 
       <Box
         sx={{

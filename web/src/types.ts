@@ -60,6 +60,10 @@ export interface Run {
   rate_per_worker: number;
   duration_sec: number;
   worker_count: number;
+  fix_workers: number;
+  bin_workers: number;
+  fix_rate_per_worker: number;
+  bin_rate_per_worker: number;
   endpoints: string[];
   seed: number;
   started_at: string | null;
@@ -144,6 +148,12 @@ export interface CreateRunInput {
   target_messages: number;
   worker_count: number;
   rate_per_worker: number;
+  fix_workers: number;
+  bin_workers: number;
+  fix_rate_per_worker: number;
+  bin_rate_per_worker: number;
+  fix_user_ids: string[];
+  bin_user_ids: string[];
   endpoints: string[];
   seed: number;
 }
