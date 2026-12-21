@@ -284,7 +284,7 @@ export default function RulesManager({
         {loading && <CircularProgress size={16} />}
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Each rule fills one template field using a value mechanism.
+        Each rule fills one message field using a value mechanism.
       </Typography>
 
       <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
@@ -321,7 +321,7 @@ export default function RulesManager({
               <TableRow>
                 <TableCell colSpan={4}>
                   <Typography color="text.secondary">
-                    No rules yet. Add one below to populate template fields.
+                    No rules yet. Add one below to populate message fields.
                   </Typography>
                 </TableCell>
               </TableRow>
@@ -502,13 +502,13 @@ export default function RulesManager({
                   />
                   <TextField
                     select
-                    label="Reference template"
+                    label="Reference message"
                     value={refTemplate}
                     onChange={(event) => setRefTemplate(event.target.value)}
                     size="small"
                     helperText="Which prior message supplies the id"
                   >
-                    <MenuItem value="">Any template with the field</MenuItem>
+                    <MenuItem value="">Any message with the field</MenuItem>
                     {templates.map((template) => (
                       <MenuItem key={template.id} value={template.id}>
                         {template.name}
@@ -566,7 +566,7 @@ export default function RulesManager({
                 <Typography variant="caption" color="text.secondary">
                   Fills a field (for example OrigClOrdID / tag 41) with a previously generated
                   ClOrdID from the same shard. Fallback values are used when previewing a
-                  template in isolation.
+                  message in isolation.
                 </Typography>
               </Stack>
             )}

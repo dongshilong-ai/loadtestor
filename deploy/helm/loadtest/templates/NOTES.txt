@@ -14,10 +14,9 @@ API (in-cluster): http://{{ include "loadtest.apiName" . }}:{{ .Values.api.servi
    curl http://localhost:8080/api/v1/runs/<run-id>/slices/status
 
 3) Worker credentials:
-   password Secret: {{ include "loadtest.workerSecretName" . }} (key: password)
-   mounted at /etc/loadtest/secrets/password; the shared ConfigMap
+   Configure worker users in the API/UI Settings (name, endpoint, protocol, password).
+   Workers lease a matching user per slice; the shared ConfigMap
    {{ include "loadtest.workerConfigName" . }} is mounted at /etc/loadtest/worker.json.
-   Work slices supply the plan id, username and target endpoint.
 
 Worker mode: {{ .Values.worker.mode }} (simulate drains slices quickly; live requires
 the in-house FIX/LME session client).

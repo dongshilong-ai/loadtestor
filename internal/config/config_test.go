@@ -9,6 +9,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("STORAGE_CLASS", "")
 	t.Setenv("WORKER_IMAGE", "")
 	t.Setenv("PARSER_IMAGE", "")
+	t.Setenv("SEED_DEFAULTS", "")
 
 	got, err := Load()
 	if err != nil {
@@ -22,6 +23,7 @@ func TestLoadDefaults(t *testing.T) {
 		StorageClass: "",
 		WorkerImage:  "",
 		ParserImage:  "",
+		SeedDefaults: true,
 	}
 	if got != want {
 		t.Fatalf("Load() = %+v, want %+v", got, want)
@@ -35,6 +37,7 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("STORAGE_CLASS", "rwx")
 	t.Setenv("WORKER_IMAGE", "w:1")
 	t.Setenv("PARSER_IMAGE", "p:1")
+	t.Setenv("SEED_DEFAULTS", "")
 
 	got, err := Load()
 	if err != nil {
@@ -48,8 +51,20 @@ func TestLoadOverrides(t *testing.T) {
 		StorageClass: "rwx",
 		WorkerImage:  "w:1",
 		ParserImage:  "p:1",
+		SeedDefaults: true,
 	}
 	if got != want {
 		t.Fatalf("Load() = %+v, want %+v", got, want)
+	}
+}
+
+func TestSeedDefaultsDisabled(t *testing.T) {
+	t.Setenv("SEED_DEFAULTS", "false")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got.SeedDefaults {
+		t.Fatal("SeedDefaults = true, want false")
 	}
 }

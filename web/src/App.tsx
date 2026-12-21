@@ -3,6 +3,7 @@ import AccountTreeOutlinedIcon from "@mui/icons-material/AccountTreeOutlined";
 import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import MenuIcon from "@mui/icons-material/Menu";
 import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
+import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 import {
   AppBar,
   Box,
@@ -22,15 +23,17 @@ import TemplatesSection from "./components/TemplatesSection";
 import PlansSection from "./components/PlansSection";
 import RunsSection from "./components/RunsSection";
 import RunLauncher from "./components/RunLauncher";
+import SettingsSection from "./components/SettingsSection";
 
-type Section = "templates" | "plans" | "runs";
+type Section = "templates" | "plans" | "runs" | "settings";
 
 const DRAWER_WIDTH = 248;
 
 const NAV_ITEMS: { key: Section; label: string; icon: ReactNode }[] = [
-  { key: "templates", label: "Templates", icon: <DescriptionOutlinedIcon /> },
-  { key: "plans", label: "Plans", icon: <AccountTreeOutlinedIcon /> },
-  { key: "runs", label: "Runs", icon: <PlayCircleOutlineIcon /> },
+  { key: "templates", label: "Messages", icon: <DescriptionOutlinedIcon /> },
+  { key: "plans", label: "Message Mixes", icon: <AccountTreeOutlinedIcon /> },
+  { key: "runs", label: "Executions", icon: <PlayCircleOutlineIcon /> },
+  { key: "settings", label: "Settings", icon: <SettingsOutlinedIcon /> },
 ];
 
 export default function App() {
@@ -49,6 +52,7 @@ export default function App() {
   const [runsRefreshKey, setRunsRefreshKey] = useState(0);
 
   const navigate = (next: Section) => {
+    setLauncher({ open: false, planId: "" });
     setSection(next);
     setMobileOpen(false);
   };
@@ -157,37 +161,41 @@ export default function App() {
 
       <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 2, md: 4 } }}>
         <Toolbar />
-        {section === "templates" && (
-          <TemplatesSection
-            selectedTemplateId={selectedTemplateId}
-            onSelectTemplate={setSelectedTemplateId}
+        {launcher.open ? (
+          <RunLauncher
+            initialPlanId={launcher.planId}
+            onCancel={() => setLauncher({ open: false, planId: "" })}
+            onCreated={onRunCreated}
           />
-        )}
-        {section === "plans" && (
-          <PlansSection
-            selectedPlanId={selectedPlanId}
-            onSelectPlan={setSelectedPlanId}
-            onOpenRun={openRun}
-            onLaunch={openLauncher}
-          />
-        )}
-        {section === "runs" && (
-          <RunsSection
-            selectedRunId={selectedRunId}
-            onSelectRun={setSelectedRunId}
-            onOpenPlan={openPlan}
-            onNewRun={() => openLauncher("")}
-            refreshKey={runsRefreshKey}
-          />
+        ) : (
+          <>
+            {section === "templates" && (
+              <TemplatesSection
+                selectedTemplateId={selectedTemplateId}
+                onSelectTemplate={setSelectedTemplateId}
+              />
+            )}
+            {section === "plans" && (
+              <PlansSection
+                selectedPlanId={selectedPlanId}
+                onSelectPlan={setSelectedPlanId}
+                onOpenRun={openRun}
+                onLaunch={openLauncher}
+              />
+            )}
+            {section === "runs" && (
+              <RunsSection
+                selectedRunId={selectedRunId}
+                onSelectRun={setSelectedRunId}
+                onOpenPlan={openPlan}
+                onNewRun={() => openLauncher("")}
+                refreshKey={runsRefreshKey}
+              />
+            )}
+            {section === "settings" && <SettingsSection />}
+          </>
         )}
       </Box>
-
-      <RunLauncher
-        open={launcher.open}
-        initialPlanId={launcher.planId}
-        onClose={() => setLauncher({ open: false, planId: "" })}
-        onCreated={onRunCreated}
-      />
     </Box>
   );
 }

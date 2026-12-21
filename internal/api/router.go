@@ -46,6 +46,17 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 
 	mux.HandleFunc("GET /api/v1/instruments", h.listInstruments)
 
+	mux.HandleFunc("GET /api/v1/worker-users", h.listWorkerUsers)
+	mux.HandleFunc("POST /api/v1/worker-users", h.createWorkerUser)
+	mux.HandleFunc("POST /api/v1/worker-users/import", h.importWorkerUsers)
+	mux.HandleFunc("POST /api/v1/worker-users/claim", h.claimWorkerUser)
+	mux.HandleFunc("GET /api/v1/worker-users/{id}", h.getWorkerUser)
+	mux.HandleFunc("PUT /api/v1/worker-users/{id}", h.updateWorkerUser)
+	mux.HandleFunc("DELETE /api/v1/worker-users/{id}", h.deleteWorkerUser)
+	mux.HandleFunc("POST /api/v1/worker-users/{id}/release", h.releaseWorkerUser)
+	mux.HandleFunc("POST /api/v1/worker-users/test-all", h.testAllWorkerUsers)
+	mux.HandleFunc("POST /api/v1/worker-users/{id}/test", h.testWorkerUser)
+
 	mux.HandleFunc("POST /api/v1/runs/plan", h.planRun)
 	mux.HandleFunc("POST /api/v1/runs", h.createRun)
 	mux.HandleFunc("GET /api/v1/runs", h.listRuns)
@@ -53,6 +64,7 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}/status", h.getRunStatus)
 	mux.HandleFunc("POST /api/v1/runs/{id}/slices/claim", h.claimSlice)
 	mux.HandleFunc("POST /api/v1/runs/{id}/slices/{slice_id}/complete", h.completeSlice)
+	mux.HandleFunc("POST /api/v1/runs/{id}/slices/{slice_id}/release", h.releaseSlice)
 	mux.HandleFunc("GET /api/v1/runs/{id}/slices/status", h.sliceStatus)
 	mux.HandleFunc("POST /api/v1/runs/{id}/stop", h.stopRun)
 	mux.HandleFunc("POST /api/v1/runs/{id}/stats", h.createRunStats)

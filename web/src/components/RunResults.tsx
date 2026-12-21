@@ -2,7 +2,7 @@ import { useState } from "react";
 import BarChartIcon from "@mui/icons-material/BarChart";
 import { Box, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import type { RunStats } from "../types";
-import { formatMs, formatNum } from "../format";
+import { formatMs, formatNum, protocolLabel } from "../format";
 
 type Protocol = "FIX" | "BIN";
 
@@ -157,7 +157,7 @@ export default function RunResults({
             FIX{fixStats ? ` · ${formatNum(fixStats.messages)}` : ""}
           </ToggleButton>
           <ToggleButton value="BIN">
-            BIN{binStats ? ` · ${formatNum(binStats.messages)}` : ""}
+            Binary{binStats ? ` · ${formatNum(binStats.messages)}` : ""}
           </ToggleButton>
         </ToggleButtonGroup>
       </Box>
@@ -165,7 +165,7 @@ export default function RunResults({
       <Box sx={{ p: 3 }}>
         {!stats ? (
           <Typography color="text.secondary">
-            Awaiting {active} analysis — per-order turnaround results appear here after the
+            Awaiting {protocolLabel(active)} analysis — per-order turnaround results appear here after the
             capture is parsed.
           </Typography>
         ) : (

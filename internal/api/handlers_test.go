@@ -37,6 +37,8 @@ type fakeStore struct {
 	protoStats  map[string]map[string]store.ProtocolStats
 	events      map[string][]store.EventRecord
 	eventSeq    int64
+	users       map[string]store.WorkerUser
+	runUsers    map[string][]string
 }
 
 func newFakeStore() *fakeStore {
@@ -50,7 +52,27 @@ func newFakeStore() *fakeStore {
 		stats:      map[string]store.RunStats{},
 		protoStats: map[string]map[string]store.ProtocolStats{},
 		events:     map[string][]store.EventRecord{},
+		users:      map[string]store.WorkerUser{},
+		runUsers:   map[string][]string{},
 	}
+}
+
+func (f *fakeStore) AddRunUsers(_ context.Context, runID string, userIDs []string) error {
+	seen := make(map[string]bool, len(f.runUsers[runID]))
+	for _, id := range f.runUsers[runID] {
+		seen[id] = true
+	}
+	for _, id := range userIDs {
+		if seen[id] {
+			continue
+		}
+		if _, ok := f.users[id]; !ok {
+			continue
+		}
+		f.runUsers[runID] = append(f.runUsers[runID], id)
+		seen[id] = true
+	}
+	return nil
 }
 
 func (f *fakeStore) ListTemplates(context.Context) ([]store.TemplateRecord, error) {

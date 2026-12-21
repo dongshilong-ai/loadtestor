@@ -11,13 +11,14 @@ slices remain — so the Job completes automatically.
   Rendered only when `worker.runId` is set.
 - **Shared worker ConfigMap**: `worker.json` mounted at `/etc/loadtest/worker.json` in every
   worker pod (API base URL, run id, poll/limits).
-- **Worker password Secret**: mounted at `/etc/loadtest/secrets/password`.
+- **Worker credentials**: configured in the API/UI **Settings** (per user: name, endpoint,
+  protocol, password) and leased by workers via the API.
 - **PVC** (optional): shared `ReadWriteMany` capture/Parquet volume.
 - **RBAC** (optional): for `api.orchestrator=k8s`.
 
 Each **work slice** contains the plan id, username, endpoint, message range and rate. The
-worker combines that with the shared password from the config/Secret mount to talk to the
-target endpoint.
+worker identifies the slice's protocol and **leases an available matching user** (name,
+endpoint, password) from Settings, using it to talk to the target endpoint.
 
 ## Prerequisites
 
@@ -71,15 +72,14 @@ curl http://localhost:8080/api/v1/runs/<run-id>/slices/status
 | `worker.replicas` | `4` | Worker pods for the run (should match the run's worker_count) |
 | `worker.runId` | `""` | Run to process; Job is rendered only when set |
 | `worker.mode` | `simulate` | `simulate` or `live` (live needs the in-house FIX/LME client) |
-| `worker.password` / `worker.existingSecret` | `changeme` / `""` | Shared endpoint password (Secret key `password`) |
 | `worker.apiBaseUrl` | computed | Defaults to `http://<release>-loadtest-api:<api.service.port>` |
 | `worker.capture.enabled` | `false` | tcpdump sidecar writing to the PVC |
 
 ## Security notes
 
-- Passwords belong in a **Secret** (not a ConfigMap). The chart mounts the Secret at
-  `/etc/loadtest/secrets/password`; the worker config references that path. Use
-  `worker.existingSecret` to bring your own.
+- Worker credentials are configured in **Settings** and stored in PostgreSQL; protect database
+  access. Passwords are write-only via the API (never returned on list/get) and are handed to
+  a worker only when it leases a user.
 - The worker ServiceAccount has no Kubernetes write access. Only when
   `api.orchestrator=k8s` does the API ServiceAccount get Job/ConfigMap/Pod permissions.
 - The capture sidecar needs `CAP_NET_RAW` (not privileged).

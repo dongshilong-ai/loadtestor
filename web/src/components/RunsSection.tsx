@@ -28,6 +28,7 @@ import {
   formatDuration,
   formatNum,
   formatTime,
+  protocolLabel,
 } from "../format";
 import SectionHeader from "./SectionHeader";
 import StateChip, { levelColor } from "./StateChip";
@@ -123,7 +124,7 @@ function RunDetailView({
       ]);
       setStatus(nextStatus);
       setDetail(nextDetail);
-      notify("Run stopped");
+      notify("Execution stopped");
       onChanged();
     } catch (err) {
       notify(errorMessage(err), "error");
@@ -134,7 +135,7 @@ function RunDetailView({
     return (
       <Paper elevation={2} sx={{ p: 4, borderRadius: 3, display: "flex", gap: 2 }}>
         <CircularProgress size={22} />
-        <Typography color="text.secondary">Loading run...</Typography>
+        <Typography color="text.secondary">Loading execution...</Typography>
       </Paper>
     );
   }
@@ -142,7 +143,7 @@ function RunDetailView({
   if (!detail) {
     return (
       <Paper variant="outlined" sx={{ p: 4, borderRadius: 3 }}>
-        <Typography color="text.secondary">Select a run to view details.</Typography>
+        <Typography color="text.secondary">Select an execution to view details.</Typography>
       </Paper>
     );
   }
@@ -163,6 +164,11 @@ function RunDetailView({
           <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" useFlexGap>
             <Typography variant="h5">{run.name}</Typography>
             <StateChip state={currentState} />
+            <Chip
+              size="small"
+              variant="outlined"
+              label={protocolLabel(run.protocol ?? "fix")}
+            />
           </Stack>
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
             {run.id}
@@ -174,7 +180,7 @@ function RunDetailView({
           onClick={() => onOpenPlan(run.mix_id)}
           disabled={!run.mix_id}
         >
-          {run.plan_name || "Plan"}
+          {run.plan_name || "Message Mix"}
         </Button>
         <Button
           variant="outlined"
@@ -187,10 +193,30 @@ function RunDetailView({
         </Button>
       </Stack>
 
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Rate: <strong>{formatNum(run.rate_per_worker)}/worker</strong> ×{" "}
-        {run.worker_count} workers = <strong>{formatNum(run.target_rate)}/s</strong>
-      </Typography>
+      {run.fix_workers > 0 || run.bin_workers > 0 ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {run.fix_workers > 0 && (
+            <>
+              {protocolLabel("fix")}: <strong>{run.fix_workers}</strong> ×{" "}
+              <strong>{formatNum(run.fix_rate_per_worker)}</strong>/s ={" "}
+              <strong>{formatNum(run.fix_workers * run.fix_rate_per_worker)}</strong>/s
+            </>
+          )}
+          {run.fix_workers > 0 && run.bin_workers > 0 && " · "}
+          {run.bin_workers > 0 && (
+            <>
+              {protocolLabel("bin")}: <strong>{run.bin_workers}</strong> ×{" "}
+              <strong>{formatNum(run.bin_rate_per_worker)}</strong>/s ={" "}
+              <strong>{formatNum(run.bin_workers * run.bin_rate_per_worker)}</strong>/s
+            </>
+          )}
+        </Typography>
+      ) : (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Rate: <strong>{formatNum(run.rate_per_worker)}/worker</strong> ×{" "}
+          {run.worker_count} workers = <strong>{formatNum(run.target_rate)}/s</strong>
+        </Typography>
+      )}
 
       <Box
         sx={{
@@ -224,6 +250,7 @@ function RunDetailView({
             <TableCell align="right">start_index</TableCell>
             <TableCell align="right">count</TableCell>
             <TableCell align="right">rate</TableCell>
+            <TableCell>protocol</TableCell>
             <TableCell>state</TableCell>
           </TableRow>
         </TableHead>
@@ -234,6 +261,7 @@ function RunDetailView({
               <TableCell align="right">{formatNum(shard.start_index)}</TableCell>
               <TableCell align="right">{formatNum(shard.count)}</TableCell>
               <TableCell align="right">{shard.rate}</TableCell>
+              <TableCell>{protocolLabel(shard.protocol ?? "fix")}</TableCell>
               <TableCell>
                 <StateChip state={shard.state} />
               </TableCell>
@@ -241,7 +269,7 @@ function RunDetailView({
           ))}
           {shards.length === 0 && (
             <TableRow>
-              <TableCell colSpan={5}>
+              <TableCell colSpan={6}>
                 <Typography color="text.secondary">No shards.</Typography>
               </TableCell>
             </TableRow>
@@ -326,11 +354,11 @@ export default function RunsSection({
     <Box>
       <SectionHeader
         icon={<PlayCircleOutlineIcon />}
-        title="Runs"
-        subtitle="Launch load tests and follow their progress and latency statistics."
+        title="Executions"
+        subtitle="Launch executions and follow their progress and latency statistics."
         action={
           <Button variant="contained" startIcon={<AddIcon />} onClick={onNewRun}>
-            New run
+            New execution
           </Button>
         }
       />
@@ -338,7 +366,7 @@ export default function RunsSection({
       <Paper elevation={2} sx={{ borderRadius: 3, overflow: "hidden", mb: 3 }}>
         <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
           <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
-            All runs
+            All executions
           </Typography>
           {loading && <CircularProgress size={18} />}
           <Button size="small" startIcon={<RefreshIcon />} onClick={() => void load()}>
@@ -350,7 +378,7 @@ export default function RunsSection({
         <TableHead>
           <TableRow>
             <TableCell>Name</TableCell>
-            <TableCell>Plan</TableCell>
+            <TableCell>Message Mix</TableCell>
               <TableCell>State</TableCell>
               <TableCell align="right">Target messages</TableCell>
               <TableCell align="right">Workers</TableCell>
@@ -406,7 +434,7 @@ export default function RunsSection({
               <TableRow>
                 <TableCell colSpan={8}>
                   <Typography color="text.secondary">
-                    No runs yet. Launch one from a plan or with New run.
+                    No executions yet. Launch one from a message mix or with New execution.
                   </Typography>
                 </TableCell>
               </TableRow>
@@ -427,7 +455,7 @@ export default function RunsSection({
       ) : (
         <Paper variant="outlined" sx={{ p: 4, borderRadius: 3 }}>
           <Typography color="text.secondary">
-            Select a run to view its timeline, statistics, shards and events.
+            Select an execution to view its timeline, statistics, shards and events.
           </Typography>
         </Paper>
       )}

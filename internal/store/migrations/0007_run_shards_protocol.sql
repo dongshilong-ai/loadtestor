@@ -1,0 +1,1 @@
+ALTER TABLE run_shards ADD COLUMN IF NOT EXISTS protocol text NOT NULL DEFAULT 'fix';

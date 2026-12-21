@@ -19,6 +19,7 @@ type Slice struct {
 	PlanID       string     `json:"plan_id"`
 	Username     string     `json:"username"`
 	Endpoint     string     `json:"endpoint"`
+	Protocol     string     `json:"protocol"`
 	MessageStart int64      `json:"message_start"`
 	MessageCount int64      `json:"message_count"`
 	Rate         float64    `json:"rate"`
@@ -27,6 +28,16 @@ type Slice struct {
 	ClaimedAt    *time.Time `json:"claimed_at"`
 	CompletedAt  *time.Time `json:"completed_at"`
 	Attempts     int        `json:"attempts"`
+}
+
+type WorkerCred struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Endpoint     string `json:"endpoint"`
+	Protocol     string `json:"protocol"`
+	Password     string `json:"password"`
+	SenderCompID string `json:"sender_comp_id"`
+	TargetCompID string `json:"target_comp_id"`
 }
 
 type ClaimClient struct {
@@ -76,6 +87,69 @@ func (c *ClaimClient) Complete(ctx context.Context, sliceID int64, status string
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return responseError(fmt.Sprintf("complete slice %d", sliceID), resp)
+	}
+	return nil
+}
+
+func (c *ClaimClient) ClaimUser(ctx context.Context, protocol, workerID string) (*WorkerCred, error) {
+	body, err := json.Marshal(map[string]string{"protocol": protocol, "worker_id": workerID, "run_id": c.RunID})
+	if err != nil {
+		return nil, fmt.Errorf("worker: encode claim user request: %w", err)
+	}
+	endpoint := c.baseURL() + "/api/v1/worker-users/claim"
+	resp, err := c.do(ctx, endpoint, body)
+	if err != nil {
+		return nil, fmt.Errorf("worker: claim user: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNoContent {
+		return nil, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, responseError("claim user", resp)
+	}
+
+	var cred WorkerCred
+	if err := json.NewDecoder(resp.Body).Decode(&cred); err != nil {
+		return nil, fmt.Errorf("worker: decode claimed user: %w", err)
+	}
+	return &cred, nil
+}
+
+func (c *ClaimClient) ReleaseUser(ctx context.Context, userID, workerID string) error {
+	body, err := json.Marshal(map[string]string{"worker_id": workerID})
+	if err != nil {
+		return fmt.Errorf("worker: encode release user request: %w", err)
+	}
+	endpoint := c.baseURL() + "/api/v1/worker-users/" + url.PathEscape(userID) + "/release"
+	resp, err := c.do(ctx, endpoint, body)
+	if err != nil {
+		return fmt.Errorf("worker: release user %s: %w", userID, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return responseError(fmt.Sprintf("release user %s", userID), resp)
+	}
+	return nil
+}
+
+func (c *ClaimClient) ReleaseSlice(ctx context.Context, runID string, sliceID int64, workerID string) error {
+	body, err := json.Marshal(map[string]string{"worker_id": workerID})
+	if err != nil {
+		return fmt.Errorf("worker: encode release slice request: %w", err)
+	}
+	endpoint := c.baseURL() + "/api/v1/runs/" + url.PathEscape(runID) + "/slices/" +
+		strconv.FormatInt(sliceID, 10) + "/release"
+	resp, err := c.do(ctx, endpoint, body)
+	if err != nil {
+		return fmt.Errorf("worker: release slice %d: %w", sliceID, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return responseError(fmt.Sprintf("release slice %d", sliceID), resp)
 	}
 	return nil
 }

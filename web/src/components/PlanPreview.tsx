@@ -83,7 +83,7 @@ export default function PlanPreview({
             Lifecycle preview
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Consecutive messages from the plan; Cancel/Amend resolve OrigClOrdID to an
+            Consecutive messages from the message mix; Cancel/Amend resolve OrigClOrdID to an
             earlier New order&apos;s ClOrdID.
           </Typography>
         </Box>
@@ -120,7 +120,7 @@ export default function PlanPreview({
             <TableHead>
               <TableRow>
                 <TableCell>#</TableCell>
-                <TableCell>Template</TableCell>
+                <TableCell>Message</TableCell>
                 <TableCell>ClOrdID</TableCell>
                 <TableCell>OrigClOrdID</TableCell>
                 <TableCell>Message</TableCell>

@@ -136,8 +136,8 @@ func TestShardsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ShardRecord{
-		{RunID: runID, ShardID: 0, StartIndex: 0, Count: 100, Rate: 10, State: "PENDING", WorkerPod: "pod-0"},
-		{RunID: runID, ShardID: 1, StartIndex: 100, Count: 50, Rate: 5, State: "RUNNING", WorkerPod: ""},
+		{RunID: runID, ShardID: 0, StartIndex: 0, Count: 100, Rate: 10, State: "PENDING", WorkerPod: "pod-0", Protocol: "fix"},
+		{RunID: runID, ShardID: 1, StartIndex: 100, Count: 50, Rate: 5, State: "RUNNING", WorkerPod: "", Protocol: "bin"},
 	}
 	if err := db.InsertShards(ctx, want); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"time"
 
 	"example.com/loadtest/internal/store"
 )
@@ -33,13 +34,24 @@ type Store interface {
 	GetRun(ctx context.Context, id string) (store.RunRecord, error)
 	ListRuns(ctx context.Context) ([]store.RunRecord, error)
 	UpdateRunState(ctx context.Context, id, state string) error
+	AddRunUsers(ctx context.Context, runID string, userIDs []string) error
 	InsertShards(ctx context.Context, shards []store.ShardRecord) error
 	ListShards(ctx context.Context, runID string) ([]store.ShardRecord, error)
 
 	CreateSlices(ctx context.Context, slices []store.SliceRecord) error
 	ClaimSlice(ctx context.Context, runID, workerID string) (store.SliceRecord, bool, error)
 	CompleteSlice(ctx context.Context, runID string, sliceID int64, status string) error
+	ReleaseSlice(ctx context.Context, runID string, sliceID int64, workerID string) error
 	SliceStatus(ctx context.Context, runID string) (store.SliceStatus, error)
+
+	CreateUser(ctx context.Context, u store.WorkerUser) error
+	CreateUsers(ctx context.Context, users []store.WorkerUser) error
+	ListUsers(ctx context.Context) ([]store.WorkerUser, error)
+	GetUser(ctx context.Context, id string) (store.WorkerUser, error)
+	UpdateUser(ctx context.Context, u store.WorkerUser) error
+	DeleteUser(ctx context.Context, id string) error
+	ClaimUser(ctx context.Context, runID, protocol, workerID string, lease time.Duration) (store.WorkerUser, bool, error)
+	ReleaseUser(ctx context.Context, id, workerID string) error
 
 	UpsertRunStats(ctx context.Context, s store.RunStats) error
 	GetRunStats(ctx context.Context, runID string) (store.RunStats, error)

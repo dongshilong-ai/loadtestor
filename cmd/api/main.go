@@ -14,6 +14,7 @@ import (
 	"example.com/loadtest/internal/api"
 	"example.com/loadtest/internal/config"
 	"example.com/loadtest/internal/coordinator"
+	"example.com/loadtest/internal/seed"
 	"example.com/loadtest/internal/store"
 )
 
@@ -62,6 +63,15 @@ func main() {
 	}
 	if err := db.Migrate(ctx); err != nil {
 		log.Fatalf("migrate: %v", err)
+	}
+	if cfg.SeedDefaults {
+		messages, rules, err := seed.LoadDefaults(ctx, db)
+		if err != nil {
+			log.Fatalf("seed defaults: %v", err)
+		}
+		if messages > 0 || rules > 0 {
+			log.Printf("seeded defaults: %d messages, %d rules", messages, rules)
+		}
 	}
 
 	workerImage := cfg.WorkerImage

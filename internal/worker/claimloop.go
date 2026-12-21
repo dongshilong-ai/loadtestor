@@ -11,28 +11,29 @@ import (
 type Claimer interface {
 	Claim(ctx context.Context, workerID string) (*Slice, error)
 	Complete(ctx context.Context, sliceID int64, status string) error
+	ClaimUser(ctx context.Context, protocol, workerID string) (*WorkerCred, error)
+	ReleaseUser(ctx context.Context, userID, workerID string) error
+	ReleaseSlice(ctx context.Context, runID string, sliceID int64, workerID string) error
 }
 
 type Processor interface {
-	Process(ctx context.Context, s Slice) error
+	Process(ctx context.Context, s Slice, u WorkerCred) error
 }
 
-// SimulatedProcessor is the default demo processor. It logs the slice and
-// sleeps briefly in proportion to the number of messages, capped at 200ms.
-// Password and MaxMessages are recorded so the same wiring can later drive a
-// real session.
+// SimulatedProcessor is the default demo processor. It logs the slice and the
+// leased user (never the password value) and sleeps briefly in proportion to
+// the number of messages, capped at 200ms.
 type SimulatedProcessor struct {
-	Password    string
 	MaxMessages int64
 }
 
-func (p *SimulatedProcessor) Process(ctx context.Context, s Slice) error {
+func (p *SimulatedProcessor) Process(ctx context.Context, s Slice, u WorkerCred) error {
 	count := s.MessageCount
 	if p.MaxMessages > 0 && count > p.MaxMessages {
 		count = p.MaxMessages
 	}
-	log.Printf("simulated slice: plan=%s user=%s endpoint=%s start=%d count=%d rate=%.2f",
-		s.PlanID, s.Username, s.Endpoint, s.MessageStart, count, s.Rate)
+	log.Printf("simulated slice: plan=%s user=%s endpoint=%s protocol=%s start=%d count=%d rate=%.2f password_bytes=%d",
+		s.PlanID, u.Name, u.Endpoint, u.Protocol, s.MessageStart, count, s.Rate, len(u.Password))
 
 	delay := time.Duration(count) * time.Millisecond
 	if delay > 200*time.Millisecond {
@@ -52,13 +53,12 @@ func (p *SimulatedProcessor) Process(ctx context.Context, s Slice) error {
 }
 
 // LiveProcessor is the placeholder for a real FIX/LME session client.
-// TODO: wire the in-house session client using Password and MaxMessages.
+// TODO: wire the in-house session client using the leased user and MaxMessages.
 type LiveProcessor struct {
-	Password    string
 	MaxMessages int64
 }
 
-func (p *LiveProcessor) Process(context.Context, Slice) error {
+func (p *LiveProcessor) Process(context.Context, Slice, WorkerCred) error {
 	return errors.New("worker: live session client not configured")
 }
 
@@ -78,10 +78,11 @@ type Runner struct {
 	Sleep        Sleeper // optional; nil uses real context-aware sleeping
 }
 
-// Run claims slices until the API returns 204 (no work left), processing and
-// completing each one. Claim errors are retried with exponential backoff; a
-// processor error marks the slice FAILED and the loop continues with the next
-// slice.
+// Run claims slices until the API returns 204 (no work left), leasing a
+// matching user for each slice's protocol. When no user is available the slice
+// is released and the worker exits. Claim errors are retried with exponential
+// backoff; a processor error marks the slice FAILED, releases the user and the
+// loop continues with the next slice.
 func (r *Runner) Run(ctx context.Context) (processed int, err error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -97,19 +98,45 @@ func (r *Runner) Run(ctx context.Context) (processed int, err error) {
 			return processed, nil
 		}
 
-		if err := r.Processor.Process(ctx, *slice); err != nil {
+		protocol := slice.Protocol
+		if protocol == "" {
+			protocol = "fix"
+		}
+
+		cred, err := r.Client.ClaimUser(ctx, protocol, r.WorkerID)
+		if err != nil {
+			return processed, fmt.Errorf("worker: claim user for protocol %s: %w", protocol, err)
+		}
+		if cred == nil {
+			log.Printf("no available user for protocol %s; releasing slice and exiting", protocol)
+			if rerr := r.Client.ReleaseSlice(ctx, slice.RunID, slice.ID, r.WorkerID); rerr != nil {
+				log.Printf("release slice %d: %v", slice.ID, rerr)
+			}
+			return processed, nil
+		}
+
+		if err := r.Processor.Process(ctx, *slice, *cred); err != nil {
 			log.Printf("process slice %d: %v", slice.ID, err)
 			if cerr := r.Client.Complete(ctx, slice.ID, "FAILED"); cerr != nil {
 				log.Printf("complete slice %d as FAILED: %v", slice.ID, cerr)
-				if ctx.Err() != nil {
-					return processed, ctx.Err()
-				}
+			}
+			if rerr := r.Client.ReleaseUser(ctx, cred.ID, r.WorkerID); rerr != nil {
+				log.Printf("release user %s: %v", cred.ID, rerr)
+			}
+			if ctx.Err() != nil {
+				return processed, ctx.Err()
 			}
 			continue
 		}
 
 		if err := r.Client.Complete(ctx, slice.ID, "DONE"); err != nil {
+			if rerr := r.Client.ReleaseUser(ctx, cred.ID, r.WorkerID); rerr != nil {
+				log.Printf("release user %s: %v", cred.ID, rerr)
+			}
 			return processed, fmt.Errorf("worker: complete slice %d as DONE: %w", slice.ID, err)
+		}
+		if rerr := r.Client.ReleaseUser(ctx, cred.ID, r.WorkerID); rerr != nil {
+			log.Printf("release user %s: %v", cred.ID, rerr)
 		}
 		processed++
 	}

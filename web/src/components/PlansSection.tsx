@@ -29,7 +29,7 @@ import {
 import { api } from "../api";
 import type { Plan, Run, Template } from "../types";
 import { errorMessage, type NotifyFn, useNotifier } from "../notify";
-import { formatDateTime, formatDuration, formatNum } from "../format";
+import { formatDateTime, formatDuration, formatNum, protocolLabel } from "../format";
 import SectionHeader from "./SectionHeader";
 import StateChip from "./StateChip";
 import PlanPreview from "./PlanPreview";
@@ -109,7 +109,7 @@ function PlanEditorDialog({
       return;
     }
     if (items.length === 0) {
-      notify("Add at least one template", "error");
+      notify("Add at least one message", "error");
       return;
     }
     setSubmitting(true);
@@ -119,7 +119,7 @@ function PlanEditorDialog({
         items,
       };
       const saved = plan ? await api.updatePlan(plan.id, payload) : await api.createPlan(payload);
-      notify(plan ? "Plan saved" : "Plan created");
+      notify(plan ? "Message mix saved" : "Message mix created");
       await onSaved(saved);
     } catch (err) {
       notify(errorMessage(err), "error");
@@ -131,7 +131,7 @@ function PlanEditorDialog({
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <Box component="form" onSubmit={submit}>
-        <DialogTitle>{plan ? "Edit plan" : "New plan"}</DialogTitle>
+        <DialogTitle>{plan ? "Edit message mix" : "New message mix"}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
@@ -159,7 +159,7 @@ function PlanEditorDialog({
                 >
                   <TextField
                     select
-                    label="Template"
+                    label="Message"
                     value={row.template_id}
                     onChange={(event) =>
                       updateRow(row.key, { template_id: event.target.value })
@@ -187,7 +187,7 @@ function PlanEditorDialog({
               ))}
             </Stack>
             <Box>
-              <Button onClick={addRow}>Add template row</Button>
+              <Button onClick={addRow}>Add message row</Button>
             </Box>
           </Stack>
         </DialogContent>
@@ -237,7 +237,7 @@ function PlanRuns({
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
         <Typography variant="subtitle1" fontWeight={700}>
-          Runs
+          Executions
         </Typography>
         {loading && <CircularProgress size={16} />}
       </Stack>
@@ -285,7 +285,7 @@ function PlanRuns({
             <TableRow>
               <TableCell colSpan={5}>
                 <Typography color="text.secondary">
-                  No runs for this plan yet.
+                  No executions for this message mix yet.
                 </Typography>
               </TableCell>
             </TableRow>
@@ -339,12 +339,25 @@ export default function PlansSection({
   const selected = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0];
   const templateName = (id: string) =>
     templates.find((template) => template.id === id)?.name ?? id;
+  const selectedProtocolLabels = selected
+    ? Array.from(
+        new Set(
+          selected.items
+            .map(
+              (item) =>
+                templates.find((template) => template.id === item.template_id)?.protocol,
+            )
+            .filter((protocol): protocol is string => Boolean(protocol))
+            .map((protocol) => protocolLabel(protocol)),
+        ),
+      )
+    : [];
 
   const remove = async (plan: Plan) => {
-    if (!window.confirm(`Delete plan "${plan.name}"?`)) return;
+    if (!window.confirm(`Delete message mix "${plan.name}"?`)) return;
     try {
       await api.deletePlan(plan.id);
-      notify("Plan deleted");
+      notify("Message mix deleted");
       onSelectPlan("");
       await load();
     } catch (err) {
@@ -356,8 +369,8 @@ export default function PlansSection({
     <Box>
       <SectionHeader
         icon={<AccountTreeOutlinedIcon />}
-        title="Plans"
-        subtitle="Weighted template mixes used to generate traffic."
+        title="Message Mixes"
+        subtitle="Weighted mixes of messages."
         action={
           <Button
             variant="contained"
@@ -368,7 +381,7 @@ export default function PlansSection({
             }}
             disabled={templates.length === 0}
           >
-            New plan
+            New message mix
           </Button>
         }
       />
@@ -377,7 +390,7 @@ export default function PlansSection({
         <Paper elevation={2} sx={{ borderRadius: 2, overflow: "hidden" }}>
           <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
-              All plans
+              All message mixes
             </Typography>
             {loading && <CircularProgress size={18} />}
           </Box>
@@ -386,7 +399,7 @@ export default function PlansSection({
             <TableHead>
               <TableRow>
                 <TableCell>Name</TableCell>
-                <TableCell align="right">Templates</TableCell>
+                <TableCell align="right">Messages</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -413,7 +426,7 @@ export default function PlansSection({
               {!loading && plans.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={2}>
-                    <Typography color="text.secondary">No plans yet.</Typography>
+                    <Typography color="text.secondary">No message mixes yet.</Typography>
                   </TableCell>
                 </TableRow>
               )}
@@ -437,9 +450,22 @@ export default function PlansSection({
                   {selected.name}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {selected.items.length} template
+                  {selected.items.length} message
                   {selected.items.length === 1 ? "" : "s"}
                 </Typography>
+                {selectedProtocolLabels.length > 0 && (
+                  <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
+                    {selectedProtocolLabels.map((label) => (
+                      <Chip
+                        key={label}
+                        size="small"
+                        label={label}
+                        variant="outlined"
+                        color={label === "Binary" ? "secondary" : "primary"}
+                      />
+                    ))}
+                  </Stack>
+                )}
               </Box>
               <Button
                 variant="contained"
@@ -447,7 +473,7 @@ export default function PlansSection({
                 onClick={() => onLaunch(selected.id)}
                 sx={{ whiteSpace: "nowrap" }}
               >
-                Launch run
+                Launch execution
               </Button>
               <Button
                 variant="outlined"
@@ -471,7 +497,7 @@ export default function PlansSection({
             </Stack>
 
             <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>
-              Template mix
+              Message mix
             </Typography>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
               {selected.items.map((item, index) => (
@@ -493,8 +519,8 @@ export default function PlansSection({
           <Paper variant="outlined" sx={{ p: 4, borderRadius: 2 }}>
             <Typography color="text.secondary">
               {templates.length === 0
-                ? "Create a template first, then build a plan."
-                : "Create a plan to get started."}
+                ? "Create a message first, then build a message mix."
+                : "Create a message mix to get started."}
             </Typography>
           </Paper>
         )}
