@@ -25,7 +25,7 @@ func TestCreateRunProtocolDefaultsToFix(t *testing.T) {
 
 func TestCreateRunProtocolNormalized(t *testing.T) {
 	fs := newFakeStore()
-	seedPlanForRun(fs, 999)
+	seedBinPlanForRun(fs)
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 
 	got := createRun(t, h, `{"name":"bin","plan_id":"`+mixID+`","target_messages":100,`+

@@ -234,6 +234,7 @@ type statusShardResp struct {
 	Count      int64   `json:"count"`
 	Rate       float64 `json:"rate"`
 	State      string  `json:"state"`
+	Protocol   string  `json:"protocol"`
 }
 
 type statusResp struct {
@@ -319,6 +320,7 @@ func TestPlanRunZeroTotal(t *testing.T) {
 
 func TestCreateRunWithService(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	svc := &fakeRunService{job: "run-job-1"}
 	h := NewRouterWithRuns(fs, svc)
 
@@ -369,11 +371,34 @@ func TestCreateRunWithService(t *testing.T) {
 }
 
 func seedPlanForRun(fs *fakeStore, planRate float64) {
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "fix", Protocol: "fix", Body: "35=D"}
 	fs.mixes[mixID] = store.MixRecord{
 		ID:            mixID,
 		Name:          "plan",
 		Items:         []model.MixItem{{TemplateID: tmplID, Weight: 1}},
 		RatePerWorker: planRate,
+	}
+}
+
+func seedBinPlanForRun(fs *fakeStore) {
+	fs.templates[tmplID2] = store.TemplateRecord{ID: tmplID2, Name: "bin", Protocol: "lme", Body: "00"}
+	fs.mixes[mixID] = store.MixRecord{
+		ID:    mixID,
+		Name:  "binary",
+		Items: []model.MixItem{{TemplateID: tmplID2, Weight: 1}},
+	}
+}
+
+func seedMixedPlanForRun(fs *fakeStore) {
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "fix", Protocol: "fix", Body: "35=D"}
+	fs.templates[tmplID2] = store.TemplateRecord{ID: tmplID2, Name: "bin", Protocol: "lme", Body: "00"}
+	fs.mixes[mixID] = store.MixRecord{
+		ID:   mixID,
+		Name: "mixed",
+		Items: []model.MixItem{
+			{TemplateID: tmplID, Weight: 3},
+			{TemplateID: tmplID2, Weight: 1},
+		},
 	}
 }
 
@@ -485,6 +510,7 @@ func TestCreateRunValidation(t *testing.T) {
 
 func TestCreateRunWithoutService(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	h := NewRouter(fs)
 
 	rec := do(t, h, http.MethodPost, "/api/v1/runs", validRunBody())
@@ -508,6 +534,7 @@ func TestCreateRunWithoutService(t *testing.T) {
 
 func TestCreateRunStartFailure(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	svc := &fakeRunService{startErr: errors.New("create boom")}
 	h := NewRouterWithRuns(fs, svc)
 
@@ -530,6 +557,7 @@ func TestCreateRunStartFailure(t *testing.T) {
 
 func TestListRuns(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 
@@ -545,6 +573,7 @@ func TestListRuns(t *testing.T) {
 
 func TestGetRun(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 
@@ -573,6 +602,7 @@ func TestGetRunErrors(t *testing.T) {
 
 func TestRunStatus(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 
@@ -607,6 +637,7 @@ func TestRunStatus(t *testing.T) {
 
 func TestStopRun(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	svc := &fakeRunService{}
 	h := NewRouterWithRuns(fs, svc)
 	created := createRun(t, h, validRunBody())

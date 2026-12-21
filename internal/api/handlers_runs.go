@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 
 	"example.com/loadtest/internal/generate"
@@ -67,6 +69,7 @@ type statusShard struct {
 	Count      int64   `json:"count"`
 	Rate       float64 `json:"rate"`
 	State      string  `json:"state"`
+	Protocol   string  `json:"protocol"`
 }
 
 type runStatsRequest struct {
@@ -96,13 +99,114 @@ type runStatusResponse struct {
 	Shards         []statusShard `json:"shards"`
 }
 
-// normalizeRunProtocol maps a run protocol label to the canonical worker
-// protocol key. An empty value defaults to FIX.
-func normalizeRunProtocol(raw string) (string, bool) {
-	if strings.TrimSpace(raw) == "" {
-		return "fix", true
+type protocolFilter struct {
+	all      bool
+	protocol string
+}
+
+// parseProtocolFilter interprets the optional run protocol filter. Empty,
+// "mixed" and "all" include every protocol present in the mix; "fix" and
+// "bin"/"lme" narrow the run to a single protocol.
+func parseProtocolFilter(raw string) (protocolFilter, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "mixed", "all":
+		return protocolFilter{all: true}, true
+	case "fix":
+		return protocolFilter{protocol: "fix"}, true
+	case "lme", "bin":
+		return protocolFilter{protocol: "bin"}, true
+	default:
+		return protocolFilter{}, false
 	}
-	return store.NormalizeUserProtocol(raw)
+}
+
+type protocolAllocation struct {
+	protocol string
+	weight   float64
+	count    int64
+	shards   int
+	protoIdx int
+}
+
+// planProtocolWeights sums mix item weights per canonical protocol, loading
+// each template to resolve its protocol. Missing templates surface as
+// store.ErrNotFound; unsupported template protocols surface as validation
+// errors.
+func (h *handlers) planProtocolWeights(ctx context.Context, mixID string) (map[string]float64, error) {
+	mixRec, err := h.store.GetMix(ctx, mixID)
+	if err != nil {
+		return nil, err
+	}
+	weights := map[string]float64{}
+	for _, it := range mixRec.Items {
+		tpl, err := h.store.GetTemplate(ctx, it.TemplateID)
+		if err != nil {
+			return nil, err
+		}
+		protocol, ok := store.NormalizeUserProtocol(tpl.Protocol)
+		if !ok {
+			return nil, fmt.Errorf("template %s has unsupported protocol %q", tpl.ID, tpl.Protocol)
+		}
+		if it.Weight > 0 {
+			weights[protocol] += it.Weight
+		}
+	}
+	return weights, nil
+}
+
+// allocateProtocols splits total messages across the included protocols. The
+// last protocol receives the remainder so the allocations always sum to total.
+func allocateProtocols(weights map[string]float64, filter protocolFilter, total int64, workers int) ([]protocolAllocation, error) {
+	if !filter.all {
+		w, ok := weights[filter.protocol]
+		if !ok || w <= 0 {
+			return nil, fmt.Errorf("protocol %s is not present in the mix", filter.protocol)
+		}
+		weights = map[string]float64{filter.protocol: w}
+	}
+	order := make([]string, 0, len(weights))
+	var sumWeight float64
+	for p, w := range weights {
+		if w > 0 {
+			order = append(order, p)
+			sumWeight += w
+		}
+	}
+	if len(order) == 0 || sumWeight <= 0 {
+		return nil, errors.New("mix has no protocol messages")
+	}
+	sort.Strings(order)
+
+	allocs := make([]protocolAllocation, 0, len(order))
+	var assigned int64
+	for i, p := range order {
+		weight := weights[p] / sumWeight
+		var count int64
+		if i == len(order)-1 {
+			count = total - assigned
+		} else {
+			count = int64(math.Round(float64(total) * weight))
+		}
+		if count <= 0 {
+			continue
+		}
+		shards := int(math.Round(float64(workers) * weight))
+		if shards < 1 {
+			shards = 1
+		}
+		allocs = append(allocs, protocolAllocation{
+			protocol: p,
+			weight:   weight,
+			count:    count,
+			shards:   shards,
+			protoIdx: i,
+		})
+		assigned += count
+	}
+	if len(allocs) == 0 {
+		return nil, errors.New("run has zero total messages")
+	}
+	return allocs, nil
 }
 
 func validateCreateRun(req createRunRequest) string {
@@ -320,9 +424,9 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		username = "loadtest"
 	}
 
-	protocol, ok := normalizeRunProtocol(req.Protocol)
+	filter, ok := parseProtocolFilter(req.Protocol)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "protocol must be fix or bin")
+		writeError(w, http.StatusBadRequest, "protocol must be fix, bin, mixed, or all")
 		return
 	}
 
@@ -346,10 +450,6 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(req.Endpoints) == 0 {
 			writeError(w, http.StatusBadRequest, "endpoints are required")
-			return
-		}
-		if _, err := h.store.GetMix(ctx, planID); err != nil {
-			h.storeError(w, err)
 			return
 		}
 		if ratePerWorker <= 0 {
@@ -385,6 +485,34 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var weights map[string]float64
+	if planID != "" {
+		var err error
+		weights, err = h.planProtocolWeights(ctx, planID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "plan or template not found")
+				return
+			}
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	} else {
+		weights = map[string]float64{"fix": 1}
+		if !filter.all {
+			weights = map[string]float64{filter.protocol: 1}
+		}
+	}
+	allocs, err := allocateProtocols(weights, filter, total, req.WorkerCount)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	runProtocol := allocs[0].protocol
+	if len(allocs) > 1 {
+		runProtocol = "mixed"
+	}
+
 	id, err := newUUID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -403,47 +531,51 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		Endpoints:      req.Endpoints,
 		Seed:           req.Seed,
 		State:          string(model.StatePending),
-		Protocol:       protocol,
+		Protocol:       runProtocol,
 	}
 	if err := h.store.CreateRun(ctx, rec); err != nil {
 		h.storeError(w, err)
 		return
 	}
 
-	shards := worker.PlanShards(total, rec.WorkerCount, rec.TargetRate, rec.Seed)
-	shardRecs := make([]store.ShardRecord, len(shards))
-	for i, s := range shards {
-		shardRecs[i] = store.ShardRecord{
-			RunID:      rec.ID,
-			ShardID:    s.ID,
-			StartIndex: s.StartIndex,
-			Count:      s.Count,
-			Rate:       s.Rate,
-			State:      string(model.StatePending),
+	var shardRecs []store.ShardRecord
+	var sliceRecs []store.SliceRecord
+	nextShardID := 0
+	sliceIdx := 0
+	for _, a := range allocs {
+		shards := worker.PlanShards(a.count, a.shards, rate*a.weight, rec.Seed+int64(a.protoIdx))
+		for _, s := range shards {
+			endpoint := ""
+			if len(rec.Endpoints) > 0 {
+				endpoint = rec.Endpoints[sliceIdx%len(rec.Endpoints)]
+			}
+			shardRecs = append(shardRecs, store.ShardRecord{
+				RunID:      rec.ID,
+				ShardID:    nextShardID,
+				StartIndex: s.StartIndex,
+				Count:      s.Count,
+				Rate:       s.Rate,
+				State:      string(model.StatePending),
+				Protocol:   a.protocol,
+			})
+			nextShardID++
+			sliceRecs = append(sliceRecs, store.SliceRecord{
+				RunID:        rec.ID,
+				PlanID:       rec.MixID,
+				Username:     rec.Username,
+				Protocol:     a.protocol,
+				Endpoint:     endpoint,
+				MessageStart: s.StartIndex,
+				MessageCount: s.Count,
+				Rate:         s.Rate,
+				Status:       string(model.StatePending),
+			})
+			sliceIdx++
 		}
 	}
 	if err := h.store.InsertShards(ctx, shardRecs); err != nil {
 		h.storeError(w, err)
 		return
-	}
-
-	sliceRecs := make([]store.SliceRecord, len(shards))
-	for i, s := range shards {
-		endpoint := ""
-		if len(rec.Endpoints) > 0 {
-			endpoint = rec.Endpoints[i%len(rec.Endpoints)]
-		}
-		sliceRecs[i] = store.SliceRecord{
-			RunID:        rec.ID,
-			PlanID:       rec.MixID,
-			Username:     rec.Username,
-			Protocol:     protocol,
-			Endpoint:     endpoint,
-			MessageStart: s.StartIndex,
-			MessageCount: s.Count,
-			Rate:         s.Rate,
-			Status:       string(model.StatePending),
-		}
 	}
 	if err := h.store.CreateSlices(ctx, sliceRecs); err != nil {
 		h.storeError(w, err)
@@ -570,6 +702,7 @@ func (h *handlers) getRunStatus(w http.ResponseWriter, r *http.Request) {
 			Count:      s.Count,
 			Rate:       s.Rate,
 			State:      s.State,
+			Protocol:   s.Protocol,
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)

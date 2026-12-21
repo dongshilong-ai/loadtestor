@@ -131,6 +131,7 @@ type ShardRecord struct {
 	Rate       float64 `json:"rate"`
 	State      string  `json:"state"`
 	WorkerPod  string  `json:"worker_pod"`
+	Protocol   string  `json:"protocol"`
 }
 
 func (db *DB) InsertShards(ctx context.Context, shards []ShardRecord) error {
@@ -139,10 +140,10 @@ func (db *DB) InsertShards(ctx context.Context, shards []ShardRecord) error {
 	}
 	rows := make([][]any, len(shards))
 	for i, s := range shards {
-		rows[i] = []any{s.RunID, s.ShardID, s.StartIndex, s.Count, s.Rate, s.State, s.WorkerPod}
+		rows[i] = []any{s.RunID, s.ShardID, s.StartIndex, s.Count, s.Rate, s.State, s.WorkerPod, s.Protocol}
 	}
 	_, err := db.Pool.CopyFrom(ctx, pgx.Identifier{"run_shards"},
-		[]string{"run_id", "shard_id", "start_index", "msg_count", "rate", "state", "worker_pod"},
+		[]string{"run_id", "shard_id", "start_index", "msg_count", "rate", "state", "worker_pod", "protocol"},
 		pgx.CopyFromRows(rows))
 	if err != nil {
 		return fmt.Errorf("insert run shards: %w", err)
@@ -152,7 +153,7 @@ func (db *DB) InsertShards(ctx context.Context, shards []ShardRecord) error {
 
 func (db *DB) ListShards(ctx context.Context, runID string) ([]ShardRecord, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT run_id::text,shard_id,start_index,msg_count,rate,state,COALESCE(worker_pod,'')
+		SELECT run_id::text,shard_id,start_index,msg_count,rate,state,COALESCE(worker_pod,''),protocol
 		FROM run_shards WHERE run_id=$1 ORDER BY shard_id`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("query run %s shards: %w", runID, err)
@@ -162,7 +163,7 @@ func (db *DB) ListShards(ctx context.Context, runID string) ([]ShardRecord, erro
 	for rows.Next() {
 		var s ShardRecord
 		if err := rows.Scan(&s.RunID, &s.ShardID, &s.StartIndex, &s.Count, &s.Rate,
-			&s.State, &s.WorkerPod); err != nil {
+			&s.State, &s.WorkerPod, &s.Protocol); err != nil {
 			return nil, fmt.Errorf("scan run %s shard: %w", runID, err)
 		}
 		shards = append(shards, s)

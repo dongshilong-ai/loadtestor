@@ -21,6 +21,7 @@ type statsResp struct {
 
 func TestCreateRunByTargetMessages(t *testing.T) {
 	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "fix", Protocol: "fix", Body: "35=D"}
 	fs.mixes[mixID] = store.MixRecord{
 		ID: mixID, Name: "plan", RatePerWorker: 500,
 		Items: []model.MixItem{{TemplateID: tmplID, Weight: 1}},
@@ -89,7 +90,11 @@ func TestCreateRunByTargetMessagesValidation(t *testing.T) {
 
 func TestRunStatsPostAndGet(t *testing.T) {
 	fs := newFakeStore()
-	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "PlanX", RatePerWorker: 500}
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "fix", Protocol: "fix", Body: "35=D"}
+	fs.mixes[mixID] = store.MixRecord{
+		ID: mixID, Name: "PlanX", RatePerWorker: 500,
+		Items: []model.MixItem{{TemplateID: tmplID, Weight: 1}},
+	}
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 
@@ -137,6 +142,7 @@ func TestRunStatsPostAndGet(t *testing.T) {
 
 func TestGetRunStatsAbsent(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 
@@ -161,7 +167,11 @@ func TestGetRunStatsAbsent(t *testing.T) {
 
 func TestRunProtocolStatsPostAndGet(t *testing.T) {
 	fs := newFakeStore()
-	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "PlanX", RatePerWorker: 500}
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "fix", Protocol: "fix", Body: "35=D"}
+	fs.mixes[mixID] = store.MixRecord{
+		ID: mixID, Name: "PlanX", RatePerWorker: 500,
+		Items: []model.MixItem{{TemplateID: tmplID, Weight: 1}},
+	}
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 	id := created.Run.ID
@@ -232,6 +242,7 @@ func TestRunProtocolStatsNormalization(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := newFakeStore()
+			seedPlanForRun(fs, 999)
 			h := NewRouterWithRuns(fs, &fakeRunService{})
 			created := createRun(t, h, validRunBody())
 			rec := do(t, h, http.MethodPost, "/api/v1/runs/"+created.Run.ID+"/stats", tc.body)
@@ -248,6 +259,7 @@ func TestRunProtocolStatsNormalization(t *testing.T) {
 
 func TestRunProtocolStatsInvalidProtocol(t *testing.T) {
 	fs := newFakeStore()
+	seedPlanForRun(fs, 999)
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h, validRunBody())
 	rec := do(t, h, http.MethodPost, "/api/v1/runs/"+created.Run.ID+"/stats",
@@ -268,7 +280,11 @@ func TestRunProtocolStatsMissingRun(t *testing.T) {
 
 func TestRunStatusTargetMessagesAndPlanName(t *testing.T) {
 	fs := newFakeStore()
-	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "PlanX", RatePerWorker: 500}
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "fix", Protocol: "fix", Body: "35=D"}
+	fs.mixes[mixID] = store.MixRecord{
+		ID: mixID, Name: "PlanX", RatePerWorker: 500,
+		Items: []model.MixItem{{TemplateID: tmplID, Weight: 1}},
+	}
 	h := NewRouterWithRuns(fs, &fakeRunService{})
 	created := createRun(t, h,
 		`{"name":"bulk","plan_id":"`+mixID+`","target_messages":1000,"worker_count":2,"endpoints":["a:1"],"seed":1}`)
