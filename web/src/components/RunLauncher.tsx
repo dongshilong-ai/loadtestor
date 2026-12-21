@@ -95,7 +95,7 @@ export default function RunLauncher({
   const [plans, setPlans] = useState<Plan[]>([]);
   const [planId, setPlanId] = useState("");
   const [name, setName] = useState("");
-  const [protocol, setProtocol] = useState("");
+  const [protocol, setProtocol] = useState("mixed");
   const [target, setTarget] = useState("1M");
   const [workers, setWorkers] = useState("4");
   const [ratePerWorker, setRatePerWorker] = useState("500");
@@ -106,7 +106,7 @@ export default function RunLauncher({
 
   useEffect(() => {
     setName("");
-    setProtocol("");
+    setProtocol("mixed");
     setTarget("1M");
     setWorkers("4");
     setRatePerWorker("500");
@@ -293,16 +293,8 @@ export default function RunLauncher({
                 onChange={(event) => setProtocol(event.target.value)}
                 size="small"
                 helperText="Runs every protocol in the message mix unless filtered."
-                InputLabelProps={{ shrink: true }}
-                SelectProps={{
-                  displayEmpty: true,
-                  renderValue: (value) =>
-                    value === ""
-                      ? "Mixed (all)"
-                      : `${protocolLabel(String(value))} only`,
-                }}
               >
-                <MenuItem value="">Mixed (all)</MenuItem>
+                <MenuItem value="mixed">Mixed (all)</MenuItem>
                 <MenuItem value="fix">{protocolLabel("fix")} only</MenuItem>
                 <MenuItem value="bin">{protocolLabel("bin")} only</MenuItem>
               </TextField>
