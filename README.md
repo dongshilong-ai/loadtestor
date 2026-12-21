@@ -33,13 +33,13 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
   range, rate). Workers atomically claim a slice, process it, mark it done, and **exit when
   no slices remain**.
 - **Worker users**: configured in **Settings** (name, endpoint, protocol, password, optional
-  FIX comp IDs). A worker claims a slice, identifies its protocol, **leases an available
-  matching user**, processes, then releases the user. If no user is available it releases the
-  slice and exits immediately.
+  FIX comp IDs). An execution selects a pool of FIX/Binary users (random or manual); a worker
+  claims a slice, identifies its protocol, and **leases a matching user only from that
+  execution's selected pool**. If none is available it releases the slice and exits.
 - **Mixed-protocol executions**: an execution runs every protocol present in its message mix
-  unless filtered (`Mixed` / `FIX only` / `Binary only`). Work is split into
-  **protocol-specific slices**, so one execution can drive FIX and Binary in parallel with a
-  shared worker pool.
+  unless filtered (`Mixed` / `FIX only` / `Binary only`). Each protocol has its **own worker
+  count and rate**; work is split into **protocol-specific slices**, so one execution can
+  drive FIX and Binary in parallel with a shared worker pool.
 - **Single-clock turnaround**: send and receive are captured on the same pod NIC, so no
   cross-host clock skew.
 - **Bounded storage**: pcap is parsed in waves and deleted; only Parquet records + aggregates
@@ -52,7 +52,7 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
 | **Template** | A FIX (SOH) or binary message with `{placeholders}`, plus its field rules. |
 | **Rule** | One field's value mechanism: increase/decrease (`seq`), range (`int_range`/`decimal_range`), list (`choice`/`weighted`), `normal`/`lookup`/`timestamp`, or **`ref`** (e.g. `OrigClOrdID` → a prior order's `ClOrdID`, previous or random). |
 | **Plan** | A weighted mix of templates (pure content; no load settings). |
-| **Run** | A plan + `target_messages` + `worker_count` + `rate_per_worker` → derived `target_rate` and `duration`. Work is split into slices. |
+| **Execution** | A message mix + `target_messages` + per-protocol worker counts/rates + a selected FIX/Binary user pool + a seed. Work is split into protocol-specific slices; duration is derived. |
 | **Slice** | A claimable unit carrying plan id, username, endpoint, message range and rate. |
 | **Worker user** | A configured credential (name, endpoint `host:port`, protocol FIX/BIN, password, optional FIX sender/target comp IDs) leased exclusively by a worker while it processes a slice. |
 | **Stats** | Per protocol (FIX / BIN): mean, min, max, p50/p80/p90/p99 turnaround. |
@@ -126,10 +126,15 @@ make web-build   # cd web && npm ci && npm run build
    **Reference previous order**.
 3. **Message Mixes** → create a weighted mix of messages. Use **Lifecycle preview** to see
    New → Cancel/Amend references.
-4. **Executions** → *New execution*: pick the message mix, protocol filter
-   (**Mixed (all)** / **FIX only** / **Binary only**), **target messages** (accepts `300M`,
-   `1.5m`, `250k`), worker count, rate per worker, and endpoints. The form shows a
-   **per-protocol traffic estimate** (FIX left, Binary right). Launch.
+4. **Executions** → *New execution* (dedicated page):
+   - **Basics**: name, target message volume, and separate **FIX / Binary** worker counts and
+     rates.
+   - **Messages**: message mix, protocol filter, and a **per-protocol traffic estimate**
+     (FIX left, Binary right).
+   - **Endpoints**: select or **randomly select** the FIX/Binary users (credentials + endpoint)
+     for the execution.
+   - **Execution Deterministic**: a **new seed** or a seed from previous executions.
+   Launch.
 5. **Executions → View** shows start/end, duration, messages, shards, events, and **FIX/Binary**
    turnaround stats; the message-mix page lists its executions.
 
@@ -246,7 +251,7 @@ Disable seeding with `SEED_DEFAULTS=false`.
 | `GET/POST/PUT/DELETE /api/v1/plans` | Plans (weighted mixes) |
 | `GET /api/v1/plans/{id}/runs` | Runs for a plan |
 | `POST /api/v1/plans/{id}/preview` | Lifecycle preview (New → Cancel/Amend references) |
-| `POST /api/v1/runs` | Launch an execution (`plan_id`; optional protocol filter Mixed/FIX/Binary; `target_messages`, `worker_count`, `rate_per_worker`, `endpoints`, `seed`, `username`) |
+| `POST /api/v1/runs` | Launch an execution (`plan_id`; optional protocol filter; `target_messages`; `fix_workers`/`bin_workers`; `fix_rate_per_worker`/`bin_rate_per_worker`; `fix_user_ids`/`bin_user_ids`; `endpoints`; `seed`; legacy `worker_count`/`rate_per_worker`) |
 | `POST /api/v1/runs/plan` | Estimate shards + per-protocol (FIX/BIN) traffic volumes |
 | `GET /api/v1/runs`, `GET /api/v1/runs/{id}` | Runs / run detail (incl. FIX+BIN stats) |
 | `GET /api/v1/runs/{id}/status`, `POST /api/v1/runs/{id}/stop` | Status / stop |
@@ -286,7 +291,8 @@ TEST_PG_DSN='postgres://localhost:5432/loadtest_test?sslmode=disable' go test ./
 deterministic generation incl. cross-message `ref` rules, run planning and run-owned load,
 work-slice claim queue + status, claim-loop worker, configurable **worker users with
 per-protocol leasing** and credential **validation** (connectivity / FIX login / logoff),
-**mixed-protocol executions with protocol-specific slices and per-protocol traffic estimates**,
+**mixed-protocol executions with per-protocol worker/rate config, execution-scoped user pools,
+protocol-specific slices, seed history, and per-protocol traffic estimates**,
 client-go orchestrator (and a no-op local mode), and the Helm chart.
 
 **Designed / next:**
