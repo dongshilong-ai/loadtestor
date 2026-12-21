@@ -135,7 +135,7 @@ func TestCompleteNon2xxReturnsError(t *testing.T) {
 
 func TestClaimUserReturnsCredentialThenNilOnNoContent(t *testing.T) {
 	var calls int
-	var gotProtocol, gotWorkerID string
+	var gotProtocol, gotWorkerID, gotRunID string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
@@ -146,12 +146,14 @@ func TestClaimUserReturnsCredentialThenNilOnNoContent(t *testing.T) {
 		var body struct {
 			Protocol string `json:"protocol"`
 			WorkerID string `json:"worker_id"`
+			RunID    string `json:"run_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode claim user body: %v", err)
 		}
 		gotProtocol = body.Protocol
 		gotWorkerID = body.WorkerID
+		gotRunID = body.RunID
 		calls++
 		if calls == 1 {
 			w.Header().Set("Content-Type", "application/json")
@@ -184,6 +186,9 @@ func TestClaimUserReturnsCredentialThenNilOnNoContent(t *testing.T) {
 	}
 	if gotWorkerID != "worker-1" {
 		t.Errorf("worker_id = %q, want worker-1", gotWorkerID)
+	}
+	if gotRunID != "run-1" {
+		t.Errorf("run_id = %q, want run-1", gotRunID)
 	}
 
 	got, err = client.ClaimUser(ctx, "fix", "worker-1")

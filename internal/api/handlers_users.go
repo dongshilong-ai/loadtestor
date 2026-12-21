@@ -70,6 +70,7 @@ type updateUserRequest struct {
 type claimUserRequest struct {
 	Protocol string `json:"protocol"`
 	WorkerID string `json:"worker_id"`
+	RunID    string `json:"run_id"`
 }
 
 type releaseUserRequest struct {
@@ -411,7 +412,7 @@ func (h *handlers) claimWorkerUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "protocol must be fix or bin")
 		return
 	}
-	u, found, err := h.store.ClaimUser(r.Context(), protocol, workerID, workerUserLease)
+	u, found, err := h.store.ClaimUser(r.Context(), strings.TrimSpace(req.RunID), protocol, workerID, workerUserLease)
 	if err != nil {
 		h.storeError(w, err)
 		return

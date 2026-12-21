@@ -92,7 +92,7 @@ func (c *ClaimClient) Complete(ctx context.Context, sliceID int64, status string
 }
 
 func (c *ClaimClient) ClaimUser(ctx context.Context, protocol, workerID string) (*WorkerCred, error) {
-	body, err := json.Marshal(map[string]string{"protocol": protocol, "worker_id": workerID})
+	body, err := json.Marshal(map[string]string{"protocol": protocol, "worker_id": workerID, "run_id": c.RunID})
 	if err != nil {
 		return nil, fmt.Errorf("worker: encode claim user request: %w", err)
 	}

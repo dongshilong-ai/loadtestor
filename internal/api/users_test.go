@@ -216,6 +216,40 @@ func TestWorkerUserClaimAndRelease(t *testing.T) {
 	}
 }
 
+func TestWorkerUserClaimScopedToRun(t *testing.T) {
+	fs := newFakeStore()
+	h := NewRouter(fs)
+
+	u1 := createTestUser(t, h, `{"name":"a","endpoint":"h:1","protocol":"fix","password":"pw1"}`)
+	u2 := createTestUser(t, h, `{"name":"b","endpoint":"h:2","protocol":"fix","password":"pw2"}`)
+	fs.runUsers[runID] = []string{u1.ID}
+
+	rec := do(t, h, http.MethodPost, "/api/v1/worker-users/claim",
+		`{"protocol":"fix","worker_id":"w1","run_id":"`+runID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scoped claim status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := decode[claimedUserBody](t, rec); got.ID != u1.ID {
+		t.Fatalf("scoped claim = %+v, want %q", got, u1.ID)
+	}
+
+	rec = do(t, h, http.MethodPost, "/api/v1/worker-users/claim",
+		`{"protocol":"fix","worker_id":"w2","run_id":"`+runID+`"}`)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("scoped claim outside pool status = %d, want 204, body %s", rec.Code, rec.Body)
+	}
+
+	// An empty run_id falls back to any available user.
+	rec = do(t, h, http.MethodPost, "/api/v1/worker-users/claim",
+		`{"protocol":"fix","worker_id":"w3"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fallback claim status = %d, body %s", rec.Code, rec.Body)
+	}
+	if got := decode[claimedUserBody](t, rec); got.ID != u2.ID {
+		t.Fatalf("fallback claim = %+v, want %q", got, u2.ID)
+	}
+}
+
 func TestWorkerUserTestEndpoint(t *testing.T) {
 	addr := startFIXMock(t)
 	fs := newFakeStore()

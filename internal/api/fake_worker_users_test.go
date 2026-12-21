@@ -66,10 +66,17 @@ func (f *fakeStore) DeleteUser(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeStore) ClaimUser(_ context.Context, protocol, workerID string, lease time.Duration) (store.WorkerUser, bool, error) {
+func (f *fakeStore) ClaimUser(_ context.Context, runID, protocol, workerID string, lease time.Duration) (store.WorkerUser, bool, error) {
 	want, ok := store.NormalizeUserProtocol(protocol)
 	if !ok {
 		return store.WorkerUser{}, false, store.ErrNotFound
+	}
+	var selected map[string]bool
+	if runID != "" && len(f.runUsers[runID]) > 0 {
+		selected = make(map[string]bool, len(f.runUsers[runID]))
+		for _, id := range f.runUsers[runID] {
+			selected[id] = true
+		}
 	}
 	ids := make([]string, 0, len(f.users))
 	for id := range f.users {
@@ -77,6 +84,9 @@ func (f *fakeStore) ClaimUser(_ context.Context, protocol, workerID string, leas
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
+		if selected != nil && !selected[id] {
+			continue
+		}
 		u := f.users[id]
 		if u.Protocol != want || !u.Enabled {
 			continue

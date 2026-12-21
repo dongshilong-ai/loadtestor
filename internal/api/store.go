@@ -34,6 +34,7 @@ type Store interface {
 	GetRun(ctx context.Context, id string) (store.RunRecord, error)
 	ListRuns(ctx context.Context) ([]store.RunRecord, error)
 	UpdateRunState(ctx context.Context, id, state string) error
+	AddRunUsers(ctx context.Context, runID string, userIDs []string) error
 	InsertShards(ctx context.Context, shards []store.ShardRecord) error
 	ListShards(ctx context.Context, runID string) ([]store.ShardRecord, error)
 
@@ -49,7 +50,7 @@ type Store interface {
 	GetUser(ctx context.Context, id string) (store.WorkerUser, error)
 	UpdateUser(ctx context.Context, u store.WorkerUser) error
 	DeleteUser(ctx context.Context, id string) error
-	ClaimUser(ctx context.Context, protocol, workerID string, lease time.Duration) (store.WorkerUser, bool, error)
+	ClaimUser(ctx context.Context, runID, protocol, workerID string, lease time.Duration) (store.WorkerUser, bool, error)
 	ReleaseUser(ctx context.Context, id, workerID string) error
 
 	UpsertRunStats(ctx context.Context, s store.RunStats) error

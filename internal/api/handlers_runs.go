@@ -65,18 +65,35 @@ type planRunResponse struct {
 }
 
 type createRunRequest struct {
-	Name           string   `json:"name"`
-	PlanID         string   `json:"plan_id"`
-	MixID          string   `json:"mix_id"`
-	Username       string   `json:"username"`
-	TargetMessages int64    `json:"target_messages"`
-	TargetRate     float64  `json:"target_rate"`
-	DurationSec    int      `json:"duration_sec"`
-	RatePerWorker  float64  `json:"rate_per_worker"`
-	WorkerCount    int      `json:"worker_count"`
-	Endpoints      []string `json:"endpoints"`
-	Seed           int64    `json:"seed"`
-	Protocol       string   `json:"protocol"`
+	Name             string   `json:"name"`
+	PlanID           string   `json:"plan_id"`
+	MixID            string   `json:"mix_id"`
+	Username         string   `json:"username"`
+	TargetMessages   int64    `json:"target_messages"`
+	TargetRate       float64  `json:"target_rate"`
+	DurationSec      int      `json:"duration_sec"`
+	RatePerWorker    float64  `json:"rate_per_worker"`
+	WorkerCount      int      `json:"worker_count"`
+	FixWorkers       int      `json:"fix_workers"`
+	BinWorkers       int      `json:"bin_workers"`
+	FixRatePerWorker float64  `json:"fix_rate_per_worker"`
+	BinRatePerWorker float64  `json:"bin_rate_per_worker"`
+	FixUserIDs       []string `json:"fix_user_ids"`
+	BinUserIDs       []string `json:"bin_user_ids"`
+	Endpoints        []string `json:"endpoints"`
+	Seed             int64    `json:"seed"`
+	Protocol         string   `json:"protocol"`
+}
+
+// runProtocolPlan is the resolved worker/rate configuration for one included
+// protocol in a createRun request.
+type runProtocolPlan struct {
+	protocol      string
+	count         int64
+	workers       int
+	ratePerWorker float64
+	rate          float64
+	protoIdx      int
 }
 
 // runView augments a stored run with the plan name for API responses.
@@ -505,6 +522,49 @@ func (h *handlers) runViews(ctx context.Context, runs []store.RunRecord) ([]runV
 	return views, nil
 }
 
+// loadRunUsers resolves selected credential IDs, requiring each to exist, be
+// enabled, and match the requested canonical protocol. It returns a client
+// message and HTTP status when validation fails (status 0 means success).
+func (h *handlers) loadRunUsers(ctx context.Context, ids []string, want string) ([]store.WorkerUser, string, int) {
+	users := make([]store.WorkerUser, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		u, err := h.store.GetUser(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, "worker user " + id + " not found", http.StatusBadRequest
+			}
+			return nil, "cannot load worker user " + id, http.StatusInternalServerError
+		}
+		if !u.Enabled {
+			return nil, "worker user " + id + " is disabled", http.StatusBadRequest
+		}
+		if u.Protocol != want {
+			return nil, "worker user " + id + " is not a " + want + " user", http.StatusBadRequest
+		}
+		users = append(users, u)
+	}
+	return users, "", 0
+}
+
+func uniqueEndpoints(users []store.WorkerUser) []string {
+	seen := make(map[string]bool, len(users))
+	endpoints := make([]string, 0, len(users))
+	for _, u := range users {
+		if seen[u.Endpoint] {
+			continue
+		}
+		seen[u.Endpoint] = true
+		endpoints = append(endpoints, u.Endpoint)
+	}
+	return endpoints
+}
+
 func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 	var req createRunRequest
 	if !decodeJSON(w, r, &req) {
@@ -532,10 +592,11 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	var rate float64
-	var duration int
+	explicit := req.FixWorkers > 0 || req.BinWorkers > 0 ||
+		req.FixRatePerWorker > 0 || req.BinRatePerWorker > 0
+	hasSelectedUsers := len(req.FixUserIDs) > 0 || len(req.BinUserIDs) > 0
+
 	var total int64
-	ratePerWorker := req.RatePerWorker
 	if req.TargetMessages > 0 {
 		if planID == "" {
 			writeError(w, http.StatusBadRequest, "plan_id is required for target_messages runs")
@@ -545,44 +606,38 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "plan_id must be a valid UUID")
 			return
 		}
-		if req.WorkerCount <= 0 {
-			writeError(w, http.StatusBadRequest, "worker_count must be positive")
-			return
-		}
-		if len(req.Endpoints) == 0 {
-			writeError(w, http.StatusBadRequest, "endpoints are required")
-			return
-		}
-		if ratePerWorker <= 0 {
-			ratePerWorker = defaultRatePerWorker
-		}
-		rate = float64(req.WorkerCount) * ratePerWorker
-		if rate <= 0 {
-			writeError(w, http.StatusUnprocessableEntity, "run has zero target rate")
-			return
-		}
-		duration = int(math.Ceil(float64(req.TargetMessages) / rate))
-		if duration <= 0 {
-			duration = 1
-		}
 		total = req.TargetMessages
 	} else {
-		if msg := validateCreateRun(req); msg != "" {
-			writeError(w, http.StatusBadRequest, msg)
+		if req.TargetRate <= 0 || req.DurationSec <= 0 {
+			writeError(w, http.StatusBadRequest, "target_rate and duration_sec must be positive")
 			return
 		}
-		if ratePerWorker <= 0 && req.WorkerCount > 0 {
-			ratePerWorker = req.TargetRate / float64(req.WorkerCount)
+		if req.MixID != "" && !isValidUUID(req.MixID) {
+			writeError(w, http.StatusBadRequest, "mix_id must be a valid UUID")
+			return
 		}
-		if ratePerWorker <= 0 {
-			ratePerWorker = defaultRatePerWorker
-		}
-		rate = req.TargetRate
-		duration = req.DurationSec
-		total = int64(rate * float64(duration))
+		total = int64(req.TargetRate * float64(req.DurationSec))
 		if total <= 0 {
 			writeError(w, http.StatusUnprocessableEntity, "run has zero total messages")
 			return
+		}
+	}
+	if !explicit && req.WorkerCount <= 0 {
+		writeError(w, http.StatusBadRequest, "worker_count must be positive")
+		return
+	}
+	if !hasSelectedUsers && len(req.Endpoints) == 0 {
+		writeError(w, http.StatusBadRequest, "endpoints are required")
+		return
+	}
+
+	baseRate := req.RatePerWorker
+	if !explicit && baseRate <= 0 {
+		if req.TargetMessages == 0 && req.WorkerCount > 0 {
+			baseRate = req.TargetRate / float64(req.WorkerCount)
+		}
+		if baseRate <= 0 {
+			baseRate = defaultRatePerWorker
 		}
 	}
 
@@ -614,37 +669,140 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 		runProtocol = "mixed"
 	}
 
+	var fixWorkers, binWorkers int
+	var fixRate, binRate float64
+	var targetRate float64
+	var duration int
+	plans := make([]runProtocolPlan, 0, len(allocs))
+	for _, a := range allocs {
+		workers := 0
+		rateP := 0.0
+		if explicit {
+			switch a.protocol {
+			case "fix":
+				workers, rateP = req.FixWorkers, req.FixRatePerWorker
+			case "bin":
+				workers, rateP = req.BinWorkers, req.BinRatePerWorker
+			}
+		} else {
+			workers = int(math.Round(float64(req.WorkerCount) * a.weight))
+			if workers < 1 {
+				workers = 1
+			}
+			rateP = baseRate
+		}
+		if workers <= 0 || rateP <= 0 {
+			writeError(w, http.StatusUnprocessableEntity,
+				fmt.Sprintf("%s workers and rate_per_worker must be positive", strings.ToUpper(a.protocol)))
+			return
+		}
+		rateProto := float64(workers) * rateP
+		switch a.protocol {
+		case "fix":
+			fixWorkers, fixRate = workers, rateP
+		case "bin":
+			binWorkers, binRate = workers, rateP
+		}
+		targetRate += rateProto
+		d := int(math.Ceil(float64(a.count) / rateProto))
+		if d < 1 {
+			d = 1
+		}
+		if d > duration {
+			duration = d
+		}
+		plans = append(plans, runProtocolPlan{
+			protocol:      a.protocol,
+			count:         a.count,
+			workers:       workers,
+			ratePerWorker: rateP,
+			rate:          rateProto,
+			protoIdx:      a.protoIdx,
+		})
+	}
+
+	endpoints := req.Endpoints
+	var selectedIDs []string
+	if hasSelectedUsers {
+		fixUsers, msg, status := h.loadRunUsers(ctx, req.FixUserIDs, "fix")
+		if status != 0 {
+			writeError(w, status, msg)
+			return
+		}
+		binUsers, msg, status := h.loadRunUsers(ctx, req.BinUserIDs, "bin")
+		if status != 0 {
+			writeError(w, status, msg)
+			return
+		}
+		for _, p := range plans {
+			have := 0
+			switch p.protocol {
+			case "fix":
+				have = len(fixUsers)
+			case "bin":
+				have = len(binUsers)
+			}
+			if have < p.workers {
+				writeError(w, http.StatusUnprocessableEntity,
+					fmt.Sprintf("%s requires at least %d selected users, got %d",
+						strings.ToUpper(p.protocol), p.workers, have))
+				return
+			}
+		}
+		selected := append(append([]store.WorkerUser{}, fixUsers...), binUsers...)
+		endpoints = uniqueEndpoints(selected)
+		if len(endpoints) == 0 {
+			writeError(w, http.StatusBadRequest, "selected users have no endpoints")
+			return
+		}
+		for _, u := range selected {
+			selectedIDs = append(selectedIDs, u.ID)
+		}
+	}
+
 	id, err := newUUID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	rec := store.RunRecord{
-		ID:             id,
-		Name:           req.Name,
-		MixID:          planID,
-		Username:       username,
-		TargetRate:     rate,
-		TargetMessages: total,
-		DurationSec:    duration,
-		RatePerWorker:  ratePerWorker,
-		WorkerCount:    req.WorkerCount,
-		Endpoints:      req.Endpoints,
-		Seed:           req.Seed,
-		State:          string(model.StatePending),
-		Protocol:       runProtocol,
+		ID:               id,
+		Name:             req.Name,
+		MixID:            planID,
+		Username:         username,
+		TargetRate:       targetRate,
+		TargetMessages:   total,
+		DurationSec:      duration,
+		WorkerCount:      fixWorkers + binWorkers,
+		FixWorkers:       fixWorkers,
+		BinWorkers:       binWorkers,
+		FixRatePerWorker: fixRate,
+		BinRatePerWorker: binRate,
+		Endpoints:        endpoints,
+		Seed:             req.Seed,
+		State:            string(model.StatePending),
+		Protocol:         runProtocol,
+	}
+	if !explicit {
+		rec.RatePerWorker = baseRate
 	}
 	if err := h.store.CreateRun(ctx, rec); err != nil {
 		h.storeError(w, err)
 		return
+	}
+	if len(selectedIDs) > 0 {
+		if err := h.store.AddRunUsers(ctx, rec.ID, selectedIDs); err != nil {
+			h.storeError(w, err)
+			return
+		}
 	}
 
 	var shardRecs []store.ShardRecord
 	var sliceRecs []store.SliceRecord
 	nextShardID := 0
 	sliceIdx := 0
-	for _, a := range allocs {
-		shards := worker.PlanShards(a.count, a.shards, rate*a.weight, rec.Seed+int64(a.protoIdx))
+	for _, p := range plans {
+		shards := worker.PlanShards(p.count, p.workers, p.rate, rec.Seed+int64(p.protoIdx))
 		for _, s := range shards {
 			endpoint := ""
 			if len(rec.Endpoints) > 0 {
@@ -657,14 +815,14 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 				Count:      s.Count,
 				Rate:       s.Rate,
 				State:      string(model.StatePending),
-				Protocol:   a.protocol,
+				Protocol:   p.protocol,
 			})
 			nextShardID++
 			sliceRecs = append(sliceRecs, store.SliceRecord{
 				RunID:        rec.ID,
 				PlanID:       rec.MixID,
 				Username:     rec.Username,
-				Protocol:     a.protocol,
+				Protocol:     p.protocol,
 				Endpoint:     endpoint,
 				MessageStart: s.StartIndex,
 				MessageCount: s.Count,

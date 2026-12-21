@@ -150,7 +150,7 @@ func TestWorkerUserClaimReleaseAndFilter(t *testing.T) {
 	}
 
 	lease := 30 * time.Minute
-	c1, ok, err := db.ClaimUser(ctx, "fix", "w1", lease)
+	c1, ok, err := db.ClaimUser(ctx, "", "fix", "w1", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestWorkerUserClaimReleaseAndFilter(t *testing.T) {
 		t.Fatalf("claimed user state = %+v", c1)
 	}
 
-	c2, ok, err := db.ClaimUser(ctx, "fix", "w2", lease)
+	c2, ok, err := db.ClaimUser(ctx, "", "fix", "w2", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +178,14 @@ func TestWorkerUserClaimReleaseAndFilter(t *testing.T) {
 		t.Fatalf("second claim returned same user %q", c2.ID)
 	}
 
-	if _, ok, err := db.ClaimUser(ctx, "fix", "w3", lease); err != nil {
+	if _, ok, err := db.ClaimUser(ctx, "", "fix", "w3", lease); err != nil {
 		t.Fatal(err)
 	} else if ok {
 		t.Fatal("third fix claim returned a user")
 	}
 
 	// Protocol filter: a BIN claim must return the BIN user, never a FIX one.
-	cb, ok, err := db.ClaimUser(ctx, "bin", "wb", lease)
+	cb, ok, err := db.ClaimUser(ctx, "", "bin", "wb", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestWorkerUserClaimReleaseAndFilter(t *testing.T) {
 	if err := db.ReleaseUser(ctx, c1.ID, "w1"); err != nil {
 		t.Fatal(err)
 	}
-	rec, ok, err := db.ClaimUser(ctx, "fix", "w3", lease)
+	rec, ok, err := db.ClaimUser(ctx, "", "fix", "w3", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,10 +223,68 @@ func TestWorkerUserClaimSkipsDisabled(t *testing.T) {
 	if err := db.CreateUser(ctx, disabled); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := db.ClaimUser(ctx, "fix", "w", time.Minute); err != nil {
+	if _, ok, err := db.ClaimUser(ctx, "", "fix", "w", time.Minute); err != nil {
 		t.Fatal(err)
 	} else if ok {
 		t.Fatal("claimed a disabled user")
+	}
+}
+
+func TestWorkerUserClaimScopedToRun(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	cleanUsers(t, db)
+
+	fixA := WorkerUser{ID: randomUUID(t), Name: "a-fix", Endpoint: "h:1", Protocol: "fix", Password: "p", Enabled: true}
+	fixB := WorkerUser{ID: randomUUID(t), Name: "b-fix", Endpoint: "h:2", Protocol: "fix", Password: "p", Enabled: true}
+	binC := WorkerUser{ID: randomUUID(t), Name: "c-bin", Endpoint: "h:3", Protocol: "bin", Password: "p", Enabled: true}
+	for _, u := range []WorkerUser{fixA, fixB, binC} {
+		if err := db.CreateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runID := randomUUID(t)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM run_users WHERE run_id=$1`, runID)
+	})
+	if err := db.AddRunUsers(ctx, runID, []string{fixA.ID, binC.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	lease := 30 * time.Minute
+	c1, ok, err := db.ClaimUser(ctx, runID, "fix", "w1", lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || c1.ID != fixA.ID {
+		t.Fatalf("scoped claim = %+v ok=%v, want %q", c1, ok, fixA.ID)
+	}
+	if _, ok, err := db.ClaimUser(ctx, runID, "fix", "w2", lease); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		t.Fatal("scoped claim leased a user outside the run pool")
+	}
+
+	// No run_users rows means legacy fallback: any fix user can be leased.
+	fallback, ok, err := db.ClaimUser(ctx, "", "fix", "w2", lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || fallback.ID != fixB.ID {
+		t.Fatalf("fallback claim = %+v ok=%v, want %q", fallback, ok, fixB.ID)
+	}
+
+	// Releasing the scoped user makes it claimable again for the same run.
+	if err := db.ReleaseUser(ctx, c1.ID, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	again, ok, err := db.ClaimUser(ctx, runID, "fix", "w1", lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || again.ID != fixA.ID {
+		t.Fatalf("re-claim after release = %+v ok=%v, want %q", again, ok, fixA.ID)
 	}
 }
 

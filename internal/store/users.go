@@ -189,12 +189,34 @@ func (db *DB) DeleteUser(ctx context.Context, id string) error {
 	return nil
 }
 
+// AddRunUsers records the selected credential pool for an execution. The
+// protocol is taken from the credential itself, so callers only pass user IDs.
+func (db *DB) AddRunUsers(ctx context.Context, runID string, userIDs []string) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	_, err := db.Pool.Exec(ctx, `
+		INSERT INTO run_users (run_id,user_id,protocol)
+		SELECT $1, id, protocol FROM worker_users WHERE id = ANY($2)
+		ON CONFLICT DO NOTHING`, runID, userIDs)
+	if err != nil {
+		return fmt.Errorf("add run %s users: %w", runID, err)
+	}
+	return nil
+}
+
 // ClaimUser atomically leases an enabled, available credential for the given
-// protocol. It returns false when no credential is available.
-func (db *DB) ClaimUser(ctx context.Context, protocol, workerID string, lease time.Duration) (WorkerUser, bool, error) {
+// protocol. When runID is set and the run has a selected user pool, only users
+// from that pool are eligible; runs without a pool fall back to any user. It
+// returns false when no credential is available.
+func (db *DB) ClaimUser(ctx context.Context, runID, protocol, workerID string, lease time.Duration) (WorkerUser, bool, error) {
 	protocol, ok := NormalizeUserProtocol(protocol)
 	if !ok {
 		return WorkerUser{}, false, fmt.Errorf("invalid protocol %q", protocol)
+	}
+	var runArg any
+	if runID != "" {
+		runArg = runID
 	}
 	u, err := scanUser(db.Pool.QueryRow(ctx, `
 		UPDATE worker_users SET
@@ -202,14 +224,18 @@ func (db *DB) ClaimUser(ctx context.Context, protocol, workerID string, lease ti
 			lease_expires_at=now()+make_interval(secs => $3),
 			updated_at=now()
 		WHERE id = (
-			SELECT id FROM worker_users
-			WHERE protocol=$1 AND enabled
-			  AND (status='AVAILABLE' OR lease_expires_at < now())
-			ORDER BY name, id
+			SELECT wu.id FROM worker_users wu
+			WHERE wu.protocol=$1 AND wu.enabled
+			  AND (wu.status='AVAILABLE' OR wu.lease_expires_at < now())
+			  AND (
+			    NOT EXISTS (SELECT 1 FROM run_users ru WHERE ru.run_id=$4::uuid)
+			    OR EXISTS (SELECT 1 FROM run_users ru WHERE ru.run_id=$4::uuid AND ru.user_id=wu.id)
+			  )
+			ORDER BY wu.name, wu.id
 			FOR UPDATE SKIP LOCKED
 			LIMIT 1
 		)
-		RETURNING `+userColumns, protocol, workerID, lease.Seconds()))
+		RETURNING `+userColumns, protocol, workerID, lease.Seconds(), runArg))
 	if errors.Is(err, ErrNotFound) {
 		return WorkerUser{}, false, nil
 	}
