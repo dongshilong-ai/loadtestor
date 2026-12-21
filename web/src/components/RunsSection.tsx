@@ -28,6 +28,7 @@ import {
   formatDuration,
   formatNum,
   formatTime,
+  protocolLabel,
 } from "../format";
 import SectionHeader from "./SectionHeader";
 import StateChip, { levelColor } from "./StateChip";
@@ -123,7 +124,7 @@ function RunDetailView({
       ]);
       setStatus(nextStatus);
       setDetail(nextDetail);
-      notify("Run stopped");
+      notify("Execution stopped");
       onChanged();
     } catch (err) {
       notify(errorMessage(err), "error");
@@ -134,7 +135,7 @@ function RunDetailView({
     return (
       <Paper elevation={2} sx={{ p: 4, borderRadius: 3, display: "flex", gap: 2 }}>
         <CircularProgress size={22} />
-        <Typography color="text.secondary">Loading run...</Typography>
+        <Typography color="text.secondary">Loading execution...</Typography>
       </Paper>
     );
   }
@@ -142,7 +143,7 @@ function RunDetailView({
   if (!detail) {
     return (
       <Paper variant="outlined" sx={{ p: 4, borderRadius: 3 }}>
-        <Typography color="text.secondary">Select a run to view details.</Typography>
+        <Typography color="text.secondary">Select an execution to view details.</Typography>
       </Paper>
     );
   }
@@ -166,7 +167,7 @@ function RunDetailView({
             <Chip
               size="small"
               variant="outlined"
-              label={(run.protocol ?? "fix").toUpperCase()}
+              label={protocolLabel(run.protocol ?? "fix")}
             />
           </Stack>
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
@@ -179,7 +180,7 @@ function RunDetailView({
           onClick={() => onOpenPlan(run.mix_id)}
           disabled={!run.mix_id}
         >
-          {run.plan_name || "Plan"}
+          {run.plan_name || "Message Mix"}
         </Button>
         <Button
           variant="outlined"
@@ -331,11 +332,11 @@ export default function RunsSection({
     <Box>
       <SectionHeader
         icon={<PlayCircleOutlineIcon />}
-        title="Runs"
-        subtitle="Launch load tests and follow their progress and latency statistics."
+        title="Executions"
+        subtitle="Launch executions and follow their progress and latency statistics."
         action={
           <Button variant="contained" startIcon={<AddIcon />} onClick={onNewRun}>
-            New run
+            New execution
           </Button>
         }
       />
@@ -343,7 +344,7 @@ export default function RunsSection({
       <Paper elevation={2} sx={{ borderRadius: 3, overflow: "hidden", mb: 3 }}>
         <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
           <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
-            All runs
+            All executions
           </Typography>
           {loading && <CircularProgress size={18} />}
           <Button size="small" startIcon={<RefreshIcon />} onClick={() => void load()}>
@@ -355,7 +356,7 @@ export default function RunsSection({
         <TableHead>
           <TableRow>
             <TableCell>Name</TableCell>
-            <TableCell>Plan</TableCell>
+            <TableCell>Message Mix</TableCell>
               <TableCell>State</TableCell>
               <TableCell align="right">Target messages</TableCell>
               <TableCell align="right">Workers</TableCell>
@@ -411,7 +412,7 @@ export default function RunsSection({
               <TableRow>
                 <TableCell colSpan={8}>
                   <Typography color="text.secondary">
-                    No runs yet. Launch one from a plan or with New run.
+                    No executions yet. Launch one from a message mix or with New execution.
                   </Typography>
                 </TableCell>
               </TableRow>
@@ -432,7 +433,7 @@ export default function RunsSection({
       ) : (
         <Paper variant="outlined" sx={{ p: 4, borderRadius: 3 }}>
           <Typography color="text.secondary">
-            Select a run to view its timeline, statistics, shards and events.
+            Select an execution to view its timeline, statistics, shards and events.
           </Typography>
         </Paper>
       )}

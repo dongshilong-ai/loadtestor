@@ -45,6 +45,14 @@ export function shortId(id: string | null | undefined): string {
   return id ? id.slice(0, 8) : "";
 }
 
+export function protocolLabel(value?: string | null): string {
+  if (!value) return "";
+  const normalized = value.toLowerCase();
+  if (normalized === "fix") return "FIX";
+  if (normalized === "lme" || normalized === "bin") return "Binary";
+  return value;
+}
+
 // Compact human count, e.g. 300000000 -> "300M", 1500000 -> "1.5M", 5000 -> "5K".
 export function formatCountShort(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";

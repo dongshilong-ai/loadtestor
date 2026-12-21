@@ -18,7 +18,7 @@ import {
 import { api } from "../api";
 import type { Template } from "../types";
 import { errorMessage, type NotifyFn } from "../notify";
-import { renderSOH } from "../format";
+import { protocolLabel, renderSOH } from "../format";
 import RulesManager from "./RulesManager";
 
 const PROTOCOLS = ["fix", "lme"];
@@ -61,7 +61,7 @@ export default function TemplateDetail({
         protocol,
         body,
       });
-      notify("Template saved");
+      notify("Message saved");
       await onSaved();
     } catch (err) {
       notify(errorMessage(err), "error");
@@ -93,10 +93,10 @@ export default function TemplateDetail({
   };
 
   const remove = async () => {
-    if (!window.confirm(`Delete template "${template.name}"?`)) return;
+    if (!window.confirm(`Delete message "${template.name}"?`)) return;
     try {
       await api.deleteTemplate(template.id);
-      notify("Template deleted");
+      notify("Message deleted");
       onDeleted();
     } catch (err) {
       notify(errorMessage(err), "error");
@@ -114,7 +114,7 @@ export default function TemplateDetail({
             {template.id}
           </Typography>
         </Box>
-        <Chip size="small" label={template.protocol} variant="outlined" />
+        <Chip size="small" label={protocolLabel(template.protocol)} variant="outlined" />
         <Button size="small" color="error" onClick={() => void remove()}>
           Delete
         </Button>
@@ -140,7 +140,7 @@ export default function TemplateDetail({
           >
             {PROTOCOLS.map((value) => (
               <MenuItem key={value} value={value}>
-                {value}
+                {protocolLabel(value)}
               </MenuItem>
             ))}
           </TextField>
@@ -158,7 +158,7 @@ export default function TemplateDetail({
           />
           <Stack direction="row" spacing={1}>
             <Button type="submit" variant="contained" disabled={saving}>
-              {saving ? "Saving..." : "Save template"}
+              {saving ? "Saving..." : "Save message"}
             </Button>
             <Button
               variant="outlined"

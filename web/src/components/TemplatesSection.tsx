@@ -24,6 +24,7 @@ import {
 import { api } from "../api";
 import type { Template } from "../types";
 import { errorMessage, useNotifier } from "../notify";
+import { protocolLabel } from "../format";
 import SectionHeader from "./SectionHeader";
 import TemplateDetail from "./TemplateDetail";
 
@@ -73,7 +74,7 @@ export default function TemplatesSection({
       setName("");
       setProtocol("fix");
       setBody("");
-      notify("Template created");
+      notify("Message created");
       await load();
       onSelectTemplate(created.id);
     } catch (err) {
@@ -87,15 +88,15 @@ export default function TemplatesSection({
     <Box>
       <SectionHeader
         icon={<DescriptionOutlinedIcon />}
-        title="Templates"
-        subtitle="Message templates and the rules that populate their fields."
+        title="Messages"
+        subtitle="Messages and the rules that populate their fields."
         action={
           <Button
             variant="contained"
             startIcon={<AddIcon />}
             onClick={() => setCreateOpen(true)}
           >
-            New template
+            New message
           </Button>
         }
       />
@@ -104,7 +105,7 @@ export default function TemplatesSection({
         <Paper elevation={2} sx={{ borderRadius: 2, overflow: "hidden" }}>
           <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 1 }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
-              All templates
+              All messages
             </Typography>
             {loading && <CircularProgress size={18} />}
           </Box>
@@ -134,13 +135,13 @@ export default function TemplatesSection({
                   sx={{ cursor: "pointer" }}
                 >
                   <TableCell sx={{ fontWeight: 600 }}>{template.name}</TableCell>
-                  <TableCell>{template.protocol}</TableCell>
+                  <TableCell>{protocolLabel(template.protocol)}</TableCell>
                 </TableRow>
               ))}
               {!loading && templates.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={2}>
-                    <Typography color="text.secondary">No templates yet.</Typography>
+                    <Typography color="text.secondary">No messages yet.</Typography>
                   </TableCell>
                 </TableRow>
               )}
@@ -164,7 +165,7 @@ export default function TemplatesSection({
         ) : (
           <Paper variant="outlined" sx={{ p: 4, borderRadius: 2 }}>
             <Typography color="text.secondary">
-              Create a template to get started.
+              Create a message to get started.
             </Typography>
           </Paper>
         )}
@@ -177,7 +178,7 @@ export default function TemplatesSection({
         fullWidth
       >
         <Box component="form" onSubmit={create}>
-          <DialogTitle>New template</DialogTitle>
+          <DialogTitle>New message</DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ mt: 1 }}>
               <TextField
@@ -198,7 +199,7 @@ export default function TemplatesSection({
               >
                 {PROTOCOLS.map((value) => (
                   <MenuItem key={value} value={value}>
-                    {value}
+                    {protocolLabel(value)}
                   </MenuItem>
                 ))}
               </TextField>

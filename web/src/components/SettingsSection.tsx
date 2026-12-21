@@ -45,6 +45,7 @@ import type {
   WorkerUserInput,
 } from "../types";
 import { errorMessage, type NotifyFn, useNotifier } from "../notify";
+import { protocolLabel } from "../format";
 import type { ChipColor } from "./StateChip";
 import SectionHeader from "./SectionHeader";
 
@@ -179,7 +180,7 @@ function UserDialog({
             >
               {PROTOCOLS.map((value) => (
                 <MenuItem key={value} value={value}>
-                  {value.toUpperCase()}
+                  {protocolLabel(value)}
                 </MenuItem>
               ))}
             </TextField>
@@ -282,7 +283,7 @@ function TestResultDialog({
               ))}
             </Stack>
             <Alert severity="info">
-              FIX login/logoff are skipped without Sender/Target comp IDs. BIN
+              FIX login/logoff are skipped without Sender/Target comp IDs. Binary
               authentication is not configured yet, so its login/logoff may also be
               skipped.
             </Alert>
@@ -352,7 +353,7 @@ function TestAllDialog({
                           <Chip
                             size="small"
                             variant="outlined"
-                            label={row.protocol.toUpperCase()}
+                            label={protocolLabel(row.protocol)}
                             color={row.protocol === "bin" ? "secondary" : "primary"}
                           />
                         </TableCell>
@@ -520,7 +521,7 @@ export default function SettingsSection() {
       <SectionHeader
         icon={<SettingsOutlinedIcon />}
         title="Settings"
-        subtitle="Worker users and credentials for FIX/BIN sessions"
+        subtitle="Worker users and credentials for FIX/Binary sessions"
         action={
           <Stack direction="row" spacing={1}>
             <Button
@@ -589,7 +590,7 @@ export default function SettingsSection() {
                     <TableCell>
                       <Chip
                         size="small"
-                        label={user.protocol.toUpperCase()}
+                        label={protocolLabel(user.protocol)}
                         variant="outlined"
                         color={user.protocol === "bin" ? "secondary" : "primary"}
                       />
@@ -629,7 +630,7 @@ export default function SettingsSection() {
                 <TableRow>
                   <TableCell colSpan={6}>
                     <Typography color="text.secondary">
-                      No worker users yet. Add one to provide FIX/BIN credentials.
+                      No worker users yet. Add one to provide FIX/Binary credentials.
                     </Typography>
                   </TableCell>
                 </TableRow>

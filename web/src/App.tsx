@@ -30,9 +30,9 @@ type Section = "templates" | "plans" | "runs" | "settings";
 const DRAWER_WIDTH = 248;
 
 const NAV_ITEMS: { key: Section; label: string; icon: ReactNode }[] = [
-  { key: "templates", label: "Templates", icon: <DescriptionOutlinedIcon /> },
-  { key: "plans", label: "Plans", icon: <AccountTreeOutlinedIcon /> },
-  { key: "runs", label: "Runs", icon: <PlayCircleOutlineIcon /> },
+  { key: "templates", label: "Messages", icon: <DescriptionOutlinedIcon /> },
+  { key: "plans", label: "Message Mixes", icon: <AccountTreeOutlinedIcon /> },
+  { key: "runs", label: "Executions", icon: <PlayCircleOutlineIcon /> },
   { key: "settings", label: "Settings", icon: <SettingsOutlinedIcon /> },
 ];
 

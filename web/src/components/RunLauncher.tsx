@@ -23,6 +23,7 @@ import {
   formatNum,
   parseCountInput,
   parseEndpoints,
+  protocolLabel,
   shortId,
 } from "../format";
 
@@ -92,7 +93,7 @@ export default function RunLauncher({
     event.preventDefault();
     const endpointList = parseEndpoints(endpoints);
     if (!planId) {
-      notify("Select a plan", "error");
+      notify("Select a message mix", "error");
       return;
     }
     if (!Number.isFinite(targetNum) || targetNum <= 0) {
@@ -125,7 +126,7 @@ export default function RunLauncher({
         seed: Number(seed),
       });
       const jobPart = result.job ? `, job ${result.job}` : "";
-      notify(`Run ${shortId(result.run.id)} queued${jobPart}`);
+      notify(`Execution ${shortId(result.run.id)} queued${jobPart}`);
       onCreated(result.run.id);
     } catch (err) {
       notify(errorMessage(err), "error");
@@ -137,12 +138,12 @@ export default function RunLauncher({
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <Box component="form" onSubmit={submit}>
-        <DialogTitle>New run</DialogTitle>
+        <DialogTitle>New execution</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField
               select
-              label="Plan"
+              label="Message Mix"
               value={planId}
               onChange={(event) => setPlanId(event.target.value)}
               size="small"
@@ -178,8 +179,8 @@ export default function RunLauncher({
                 size="small"
                 required
               >
-                <MenuItem value="fix">FIX</MenuItem>
-                <MenuItem value="bin">BIN</MenuItem>
+                <MenuItem value="fix">{protocolLabel("fix")}</MenuItem>
+                <MenuItem value="bin">{protocolLabel("bin")}</MenuItem>
               </TextField>
             </Box>
             <Box
@@ -279,20 +280,20 @@ export default function RunLauncher({
                 </Stack>
               ) : (
                 <Typography variant="body2" color="text.secondary">
-                  Enter target messages, workers and rate to preview the run.
+                  Enter target messages, workers and rate to preview the execution.
                 </Typography>
               )}
             </Paper>
 
             {plans.length === 0 && (
-              <Alert severity="info">Create a plan first to launch a run.</Alert>
+              <Alert severity="info">Create a message mix first to launch an execution.</Alert>
             )}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="contained" disabled={submitting || !planId}>
-            {submitting ? "Launching..." : "Launch run"}
+            {submitting ? "Launching..." : "Launch execution"}
           </Button>
         </DialogActions>
       </Box>
