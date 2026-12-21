@@ -36,6 +36,10 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
   FIX comp IDs). A worker claims a slice, identifies its protocol, **leases an available
   matching user**, processes, then releases the user. If no user is available it releases the
   slice and exits immediately.
+- **Mixed-protocol executions**: an execution runs every protocol present in its message mix
+  unless filtered (`Mixed` / `FIX only` / `Binary only`). Work is split into
+  **protocol-specific slices**, so one execution can drive FIX and Binary in parallel with a
+  shared worker pool.
 - **Single-clock turnaround**: send and receive are captured on the same pod NIC, so no
   cross-host clock skew.
 - **Bounded storage**: pcap is parsed in waves and deleted; only Parquet records + aggregates
@@ -122,9 +126,10 @@ make web-build   # cd web && npm ci && npm run build
    **Reference previous order**.
 3. **Message Mixes** → create a weighted mix of messages. Use **Lifecycle preview** to see
    New → Cancel/Amend references.
-4. **Executions** → *New execution*: pick the message mix, protocol (FIX/Binary), **target
-   messages** (accepts `300M`, `1.5m`, `250k`), worker count, rate per worker, and endpoints.
-   Launch.
+4. **Executions** → *New execution*: pick the message mix, protocol filter
+   (**Mixed (all)** / **FIX only** / **Binary only**), **target messages** (accepts `300M`,
+   `1.5m`, `250k`), worker count, rate per worker, and endpoints. The form shows a
+   **per-protocol traffic estimate** (FIX left, Binary right). Launch.
 5. **Executions → View** shows start/end, duration, messages, shards, events, and **FIX/Binary**
    turnaround stats; the message-mix page lists its executions.
 
@@ -241,7 +246,8 @@ Disable seeding with `SEED_DEFAULTS=false`.
 | `GET/POST/PUT/DELETE /api/v1/plans` | Plans (weighted mixes) |
 | `GET /api/v1/plans/{id}/runs` | Runs for a plan |
 | `POST /api/v1/plans/{id}/preview` | Lifecycle preview (New → Cancel/Amend references) |
-| `POST /api/v1/runs` | Launch a run (`plan_id`, `protocol`, `target_messages`, `worker_count`, `rate_per_worker`, `endpoints`, `seed`, `username`) |
+| `POST /api/v1/runs` | Launch an execution (`plan_id`; optional protocol filter Mixed/FIX/Binary; `target_messages`, `worker_count`, `rate_per_worker`, `endpoints`, `seed`, `username`) |
+| `POST /api/v1/runs/plan` | Estimate shards + per-protocol (FIX/BIN) traffic volumes |
 | `GET /api/v1/runs`, `GET /api/v1/runs/{id}` | Runs / run detail (incl. FIX+BIN stats) |
 | `GET /api/v1/runs/{id}/status`, `POST /api/v1/runs/{id}/stop` | Status / stop |
 | `POST /api/v1/runs/{id}/slices/claim` | Claim the next unprocessed slice (`204` when none) |
@@ -280,6 +286,7 @@ TEST_PG_DSN='postgres://localhost:5432/loadtest_test?sslmode=disable' go test ./
 deterministic generation incl. cross-message `ref` rules, run planning and run-owned load,
 work-slice claim queue + status, claim-loop worker, configurable **worker users with
 per-protocol leasing** and credential **validation** (connectivity / FIX login / logoff),
+**mixed-protocol executions with protocol-specific slices and per-protocol traffic estimates**,
 client-go orchestrator (and a no-op local mode), and the Helm chart.
 
 **Designed / next:**

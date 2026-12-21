@@ -93,7 +93,7 @@ is the only component with Kubernetes write access and credential material**.
 | **Run Planner / Coordinator (control plane)** | Run state machine (`PENDING→RUNNING→PARSING→FINALIZING→COMPLETED`), shard planning, builds the **RunSpec**, hands it to the Backend Orchestrator, exposes status/results. No direct Kubernetes access. | Pure Go |
 | **Backend Orchestrator (separate deployment)** | Receives a RunSpec; **provisions and tears down** the worker Job (N pods); injects the per-run **user**, **target endpoints**, and **credentials** (ConfigMap + Secret); **watches** Job/Pod status and worker heartbeats to monitor each node's progress; retries/replaces failed pods, marks shards failed; reports state back. | Go; `client-go` (Jobs, Pods, Secrets, ConfigMaps), informers/watches, RBAC, per-run ServiceAccount |
 | **Credentials & run config** | Per-run user + credential material as a Kubernetes **Secret**; shard plan + target endpoints as a **ConfigMap**, mounted into each worker pod. Never returned by the API or written to logs. | k8s Secrets / ConfigMaps, RBAC scoping |
-| **Load Worker** | **Claims an unprocessed work slice** from the API (plan id, username, endpoint, range, rate), renders messages from the plan+rules, uses the shared password from its mounted config, rate-limits sends, reconnects with backoff, and **exits when no slices remain**. | Go; `Session` interface; token-bucket scheduler; claim/complete API |
+| **Load Worker** | **Claims an unprocessed protocol-specific slice** (plan id, protocol, username, endpoint, range, rate), leases a matching configured user, renders messages for that protocol, rate-limits sends, reconnects with backoff, and **exits when no slices remain or no matching user is available**. | Go; `Session` interface; token-bucket scheduler; claim/complete API |
 | **Capture sidecar** | Captures traffic to/from the target endpoints into rotating pcap files (BPF filter built from the run's endpoints). | `tcpdump -i any -nn -s 0 -B 4096 -C <MB>`, `CAP_NET_RAW` |
 | **Parse / Ingest** | Parse pcap (FIX + LME binary), correlate orders, compute deltas, write Parquet + per-protocol aggregates, delete pcap. | `pcapgo`, in-house decoders, HDR histograms, Parquet *(deferred)* |
 | **Store** | Control tables + per-protocol aggregates; per-interval latency percentiles. | PostgreSQL 17, `pgx/v5`, `CopyFrom`, advisory-locked migrations |
@@ -138,9 +138,13 @@ to their template; a **plan** is a weighted mix of templates.
 - **Provision** — the orchestrator creates a Kubernetes Job (N worker pods), a ConfigMap with
   the shard/endpoint spec, and mounts the per-run credential **Secret**; each pod is one
   worker node configured with the run's user, endpoint and credentials.
-- **Claim / Execute** — each worker claims an unprocessed **slice** (plan id, username,
-  endpoint, message range, rate), sends at the configured rate using the shared password,
-  marks the slice done, and **exits when no slices remain**; capture sidecars write pcap.
+- **Protocol split** — an execution includes every protocol in its message mix (optionally
+  filtered); work is partitioned into **protocol-specific slices** so FIX and Binary run in
+  parallel with a shared worker pool.
+- **Claim / Execute** — each worker claims an unprocessed **protocol-specific slice** (plan
+  id, protocol, username, endpoint, range, rate), leases a matching configured user (using its
+  password), sends at the configured rate, marks the slice done, and **exits when no slices
+  remain or no user is available**; capture sidecars write pcap.
 - **Monitor** — the orchestrator watches Job/Pod status and worker heartbeats/events, updates
   per-node progress, replaces failed pods within the retry budget or marks shards failed, and
   reports run state back. `GET /runs/{id}/slices/status` reports processed slice counts.
