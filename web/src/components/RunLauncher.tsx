@@ -1,5 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import MemoryOutlinedIcon from "@mui/icons-material/MemoryOutlined";
+import NetworkCheckOutlinedIcon from "@mui/icons-material/NetworkCheckOutlined";
+import StorageOutlinedIcon from "@mui/icons-material/StorageOutlined";
 import {
   Alert,
   Box,
@@ -26,6 +35,7 @@ import type {
 } from "../types";
 import { errorMessage, useNotifier } from "../notify";
 import {
+  formatBitrate,
   formatBytes,
   formatCountShort,
   formatDuration,
@@ -121,6 +131,63 @@ function ProtocolEstimateCard({
             Capture: <strong>{formatBytes(estimate?.est_pcap_bytes)}</strong>
           </Typography>
         </Stack>
+      )}
+    </Paper>
+  );
+}
+
+function ResourceCard({
+  icon,
+  label,
+  value,
+  breakdown,
+  caption,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  breakdown: string;
+  caption?: string;
+}) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, height: "100%" }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ color: "text.secondary", mb: 1 }}
+      >
+        {icon}
+        <Typography
+          variant="caption"
+          sx={{
+            fontSize: 11,
+            fontWeight: 700,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+          }}
+        >
+          {label}
+        </Typography>
+      </Stack>
+      <Typography
+        variant="h5"
+        fontWeight={700}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {value}
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+        {breakdown}
+      </Typography>
+      {caption && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", mt: 0.5 }}
+        >
+          {caption}
+        </Typography>
       )}
     </Paper>
   );
@@ -416,6 +483,57 @@ export default function RunLauncher({
       window.clearTimeout(handle);
     };
   }, [planId, targetNum, workerNum, totalRate, duration, seedNum, protocol]);
+
+  const resources = useMemo(() => {
+    const totalWorkers =
+      (fixWorkersValue > 0 ? fixWorkersValue : 0) +
+      (binWorkersValue > 0 ? binWorkersValue : 0);
+    if (!estimate) {
+      return {
+        ready: false,
+        workers: totalWorkers,
+        cpu: 0,
+        captureBytes: 0,
+        parsedBytes: 0,
+        totalStorageBytes: 0,
+        fixBits: 0,
+        binBits: 0,
+        totalBits: 0,
+      };
+    }
+    const fix = estimate.by_protocol.FIX;
+    const bin = estimate.by_protocol.BIN;
+    const captureBytes = (fix?.est_pcap_bytes ?? 0) + (bin?.est_pcap_bytes ?? 0);
+    const messages = (fix?.messages ?? 0) + (bin?.messages ?? 0);
+    const parsedBytes = messages * 60;
+    const fixBits =
+      fixActive && fixWorkersValue > 0 && fixRateValue > 0
+        ? fixWorkersValue * fixRateValue * ((fix?.avg_message_bytes ?? 0) + 54) * 8
+        : 0;
+    const binBits =
+      binActive && binWorkersValue > 0 && binRateValue > 0
+        ? binWorkersValue * binRateValue * ((bin?.avg_message_bytes ?? 0) + 54) * 8
+        : 0;
+    return {
+      ready: true,
+      workers: totalWorkers,
+      cpu: totalWorkers * 0.75,
+      captureBytes,
+      parsedBytes,
+      totalStorageBytes: captureBytes + parsedBytes,
+      fixBits,
+      binBits,
+      totalBits: fixBits + binBits,
+    };
+  }, [
+    estimate,
+    fixActive,
+    binActive,
+    fixWorkersValue,
+    binWorkersValue,
+    fixRateValue,
+    binRateValue,
+  ]);
 
   const fixUsers = useMemo(
     () => users.filter((user) => user.enabled && normalizeProtocol(user.protocol) === "fix"),
@@ -833,6 +951,72 @@ export default function RunLauncher({
                   </Box>
                 </Paper>
               </Stack>
+            </Box>
+
+            <Divider />
+
+            {/* Resource requirements */}
+            <Box>
+              <Typography variant="h6" fontWeight={700}>
+                Resource requirements
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Estimated CPU, storage and bandwidth for this execution.
+              </Typography>
+              {!resources.ready && (
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Enter a message mix, target and per-protocol load to estimate resources.
+                </Typography>
+              )}
+              <Box
+                sx={{
+                  display: "grid",
+                  gap: 2,
+                  gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" },
+                }}
+              >
+                <ResourceCard
+                  icon={<MemoryOutlinedIcon fontSize="small" />}
+                  label="CPU"
+                  value={resources.ready ? `${resources.cpu.toFixed(2)} vCPU` : "—"}
+                  breakdown={
+                    resources.ready
+                      ? `${resources.workers} workers × 0.75 (0.5 driver + 0.25 capture)`
+                      : "—"
+                  }
+                  caption="Parser excluded."
+                />
+                <ResourceCard
+                  icon={<StorageOutlinedIcon fontSize="small" />}
+                  label="Storage"
+                  value={resources.ready ? formatBytes(resources.totalStorageBytes) : "—"}
+                  breakdown={
+                    resources.ready
+                      ? `capture ${formatBytes(resources.captureBytes)} · parsed ${formatBytes(resources.parsedBytes)}`
+                      : "—"
+                  }
+                  caption="Raw pcap is wave-parsed/deleted — total data volume, not the live PVC footprint."
+                />
+                <ResourceCard
+                  icon={<NetworkCheckOutlinedIcon fontSize="small" />}
+                  label="Bandwidth"
+                  value={resources.ready ? formatBitrate(resources.totalBits) : "—"}
+                  breakdown={
+                    resources.ready
+                      ? `${protocolLabel("fix")} ${formatBitrate(resources.fixBits)} · ${protocolLabel("bin")} ${formatBitrate(resources.binBits)}`
+                      : "—"
+                  }
+                  caption="Capture traffic is local, not included."
+                />
+              </Box>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: "block", mt: 1.5 }}
+              >
+                0.75 vCPU/worker (0.5 driver + 0.25 capture) · ~60 B/parsed message ·
+                +54 B/frame for bandwidth · excludes the parser and wave-parse live PVC.
+              </Typography>
             </Box>
 
             <Divider />

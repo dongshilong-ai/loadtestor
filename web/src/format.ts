@@ -54,6 +54,23 @@ export function protocolLabel(value?: string | null): string {
   return value;
 }
 
+export function formatBitrate(bitsPerSecond: number | null | undefined): string {
+  if (
+    bitsPerSecond === null ||
+    bitsPerSecond === undefined ||
+    !Number.isFinite(bitsPerSecond) ||
+    bitsPerSecond <= 0
+  ) {
+    return "0 bps";
+  }
+  if (bitsPerSecond >= 1e9) return `${(bitsPerSecond / 1e9).toFixed(2)} Gbps`;
+  if (bitsPerSecond >= 1e6) return `${(bitsPerSecond / 1e6).toFixed(2)} Mbps`;
+  if (bitsPerSecond >= 1e3) {
+    return `${Number((bitsPerSecond / 1e3).toFixed(2))} kbps`;
+  }
+  return `${Math.round(bitsPerSecond)} bps`;
+}
+
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 export function formatBytes(n: number | null | undefined): string {
