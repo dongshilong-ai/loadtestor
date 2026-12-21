@@ -16,11 +16,13 @@ import (
 )
 
 type planRunRequest struct {
-	TargetRate  float64 `json:"target_rate"`
-	DurationSec int     `json:"duration_sec"`
-	WorkerCount int     `json:"worker_count"`
-	Seed        int64   `json:"seed"`
-	MixID       string  `json:"mix_id"`
+	TargetRate     float64 `json:"target_rate"`
+	DurationSec    int     `json:"duration_sec"`
+	WorkerCount    int     `json:"worker_count"`
+	Seed           int64   `json:"seed"`
+	MixID          string  `json:"mix_id"`
+	TargetMessages int64   `json:"target_messages"`
+	Protocol       string  `json:"protocol"`
 }
 
 type planShard struct {
@@ -31,15 +33,35 @@ type planShard struct {
 	Seed       int64   `json:"seed"`
 }
 
+// protocolTraffic is the estimated traffic volume for a single canonical
+// protocol (FIX or BIN).
+type protocolTraffic struct {
+	Protocol        string  `json:"protocol"`
+	Messages        int64   `json:"messages"`
+	AvgMessageBytes float64 `json:"avg_message_bytes"`
+	EstPayloadBytes int64   `json:"est_payload_bytes"`
+	EstPcapBytes    int64   `json:"est_pcap_bytes"`
+}
+
+func zeroProtocolTraffic() map[string]protocolTraffic {
+	return map[string]protocolTraffic{
+		"FIX": {Protocol: "FIX"},
+		"BIN": {Protocol: "BIN"},
+	}
+}
+
 type planRunResponse struct {
 	Total       int64       `json:"total"`
 	WorkerCount int         `json:"worker_count"`
 	Shards      []planShard `json:"shards"`
 
-	// Traffic estimates; populated when mix_id is provided.
-	AvgMessageBytes float64 `json:"avg_message_bytes"`
-	EstPayloadBytes int64   `json:"est_payload_bytes"`
-	EstPcapBytes    int64   `json:"est_pcap_bytes"`
+	// Traffic estimates; populated when mix_id is provided. The scalar fields
+	// are the totals across all included protocols so existing callers keep
+	// working; by_protocol breaks them down per protocol.
+	AvgMessageBytes float64                    `json:"avg_message_bytes"`
+	EstPayloadBytes int64                      `json:"est_payload_bytes"`
+	EstPcapBytes    int64                      `json:"est_pcap_bytes"`
+	ByProtocol      map[string]protocolTraffic `json:"by_protocol"`
 }
 
 type createRunRequest struct {
@@ -250,21 +272,47 @@ func (h *handlers) planRun(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.TargetRate <= 0 || req.DurationSec <= 0 || req.WorkerCount <= 0 {
-		writeError(w, http.StatusBadRequest, "target_rate, duration_sec and worker_count must be positive")
+	if req.WorkerCount <= 0 {
+		writeError(w, http.StatusBadRequest, "worker_count must be positive")
 		return
 	}
-	total := int64(req.TargetRate * float64(req.DurationSec))
+	filter, ok := parseProtocolFilter(req.Protocol)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "protocol must be fix, bin, mixed, or all")
+		return
+	}
+
+	var total int64
+	var rate float64
+	if req.TargetMessages > 0 {
+		total = req.TargetMessages
+		rate = req.TargetRate
+		if rate <= 0 {
+			if req.DurationSec > 0 {
+				rate = float64(total) / float64(req.DurationSec)
+			} else {
+				rate = float64(total)
+			}
+		}
+	} else {
+		if req.TargetRate <= 0 || req.DurationSec <= 0 {
+			writeError(w, http.StatusBadRequest, "target_rate and duration_sec must be positive")
+			return
+		}
+		total = int64(req.TargetRate * float64(req.DurationSec))
+		rate = req.TargetRate
+	}
 	if total <= 0 {
 		writeError(w, http.StatusUnprocessableEntity, "run has zero total messages")
 		return
 	}
 
-	shards := worker.PlanShards(total, req.WorkerCount, req.TargetRate, req.Seed)
+	shards := worker.PlanShards(total, req.WorkerCount, rate, req.Seed)
 	resp := planRunResponse{
 		Total:       total,
 		WorkerCount: len(shards),
 		Shards:      make([]planShard, len(shards)),
+		ByProtocol:  zeroProtocolTraffic(),
 	}
 	for i, s := range shards {
 		resp.Shards[i] = planShard{
@@ -281,7 +329,7 @@ func (h *handlers) planRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "mix_id must be a valid UUID")
 			return
 		}
-		avg, payloadBytes, pcapBytes, err := h.estimateTraffic(r.Context(), req.MixID, req.Seed, total)
+		estimates, avg, payloadBytes, pcapBytes, err := h.estimateTraffic(r.Context(), req.MixID, req.Seed, total, filter)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "mix not found")
@@ -290,6 +338,7 @@ func (h *handlers) planRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "cannot estimate traffic volume: "+err.Error())
 			return
 		}
+		resp.ByProtocol = estimates
 		resp.AvgMessageBytes = avg
 		resp.EstPayloadBytes = payloadBytes
 		resp.EstPcapBytes = pcapBytes
@@ -298,72 +347,124 @@ func (h *handlers) planRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// estimateTraffic renders a sample of messages chosen from the mix and estimates
-// the total wire volume for a run of `total` messages. Message size is protocol
-// aware: FIX bodies are counted in bytes; LME templates are hex strings, so the
-// on-wire size is half the string length. pcapBytes adds an approximate per-frame
-// overhead (Ethernet + IP/TCP + pcap record) on top of the payload.
-func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, total int64) (avg float64, payloadBytes, pcapBytes int64, err error) {
+// estimateTraffic renders a sample of messages for each included protocol and
+// estimates the total wire volume for a run of `total` messages. Message size is
+// protocol aware: FIX bodies are counted in bytes; LME templates are hex
+// strings, so the on-wire size is half the string length. pcapBytes adds an
+// approximate per-frame overhead (Ethernet + IP/TCP + pcap record) on top of the
+// payload.
+func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, total int64, filter protocolFilter) (map[string]protocolTraffic, float64, int64, int64, error) {
 	mixRec, err := h.store.GetMix(ctx, mixID)
 	if err != nil {
-		return 0, 0, 0, err
+		return nil, 0, 0, 0, err
 	}
 	mix := model.Mix{ID: mixRec.ID, Name: mixRec.Name, Items: mixRec.Items}
 	if len(mix.Items) == 0 {
-		return 0, 0, 0, errors.New("mix has no items")
+		return nil, 0, 0, 0, errors.New("mix has no items")
 	}
 
 	templates := map[string]model.Template{}
 	rulesBy := map[string]map[string]model.Rule{}
+	weights := map[string]float64{}
 	for _, it := range mix.Items {
-		if _, ok := templates[it.TemplateID]; ok {
-			continue
+		if _, ok := templates[it.TemplateID]; !ok {
+			tr, e := h.store.GetTemplate(ctx, it.TemplateID)
+			if e != nil {
+				return nil, 0, 0, 0, e
+			}
+			templates[tr.ID] = model.Template{ID: tr.ID, Name: tr.Name, Protocol: tr.Protocol, Body: tr.Body}
+			rrs, e := h.store.ListRules(ctx, it.TemplateID)
+			if e != nil {
+				return nil, 0, 0, 0, e
+			}
+			rm := map[string]model.Rule{}
+			for _, rr := range rrs {
+				rm[rr.Field] = model.Rule{ID: rr.ID, TemplateID: rr.TemplateID, Field: rr.Field, Type: rr.Type, Params: rr.Params}
+			}
+			rulesBy[it.TemplateID] = rm
 		}
-		tr, e := h.store.GetTemplate(ctx, it.TemplateID)
-		if e != nil {
-			return 0, 0, 0, e
+		protocol, ok := store.NormalizeUserProtocol(templates[it.TemplateID].Protocol)
+		if !ok {
+			return nil, 0, 0, 0, fmt.Errorf("template %s has unsupported protocol %q", it.TemplateID, templates[it.TemplateID].Protocol)
 		}
-		templates[tr.ID] = model.Template{ID: tr.ID, Name: tr.Name, Protocol: tr.Protocol, Body: tr.Body}
-		rrs, e := h.store.ListRules(ctx, it.TemplateID)
-		if e != nil {
-			return 0, 0, 0, e
+		if it.Weight > 0 {
+			weights[protocol] += it.Weight
 		}
-		rm := map[string]model.Rule{}
-		for _, rr := range rrs {
-			rm[rr.Field] = model.Rule{ID: rr.ID, TemplateID: rr.TemplateID, Field: rr.Field, Type: rr.Type, Params: rr.Params}
-		}
-		rulesBy[it.TemplateID] = rm
+	}
+
+	allocs, err := allocateProtocols(weights, filter, total, 1)
+	if err != nil {
+		return nil, 0, 0, 0, err
 	}
 	cat, _ := h.store.GetInstrumentCatalog(ctx)
-	resolver := generate.NewMixResolver(mix, templates, rulesBy, generate.Catalog(cat), seed, 0, 0)
 
+	estimates := zeroProtocolTraffic()
 	const samples = 100
-	var sum float64
-	for i := 0; i < samples; i++ {
-		c := generate.Context{Seed: seed, Shard: 0, Index: int64(i), Ref: resolver}
-		tid, e := generate.SelectTemplate(mix, c)
-		if e != nil {
-			return 0, 0, 0, e
-		}
-		tmpl, ok := templates[tid]
-		if !ok {
+	const frameOverhead = 84 // Ethernet (14) + IP/TCP (40) + pcap record (~16), approximate
+	var totalPayload, totalPcap, totalMessages int64
+	for _, a := range allocs {
+		if a.count <= 0 {
 			continue
 		}
-		msg, e := generate.Render(tmpl, rulesBy[tid], c, generate.Catalog(cat))
-		if e != nil {
-			return 0, 0, 0, e
+		filtered := model.Mix{ID: mix.ID, Name: mix.Name}
+		for _, it := range mix.Items {
+			p, ok := store.NormalizeUserProtocol(templates[it.TemplateID].Protocol)
+			if ok && p == a.protocol {
+				filtered.Items = append(filtered.Items, it)
+			}
 		}
-		size := len(msg)
-		if tmpl.Protocol == "lme" {
-			size /= 2
+		if len(filtered.Items) == 0 {
+			continue
 		}
-		sum += float64(size)
+		resolver := generate.NewMixResolver(filtered, templates, rulesBy, generate.Catalog(cat), seed, 0, 0)
+		var sum float64
+		for i := 0; i < samples; i++ {
+			c := generate.Context{Seed: seed, Shard: 0, Index: int64(i), Ref: resolver}
+			tid, e := generate.SelectTemplate(filtered, c)
+			if e != nil {
+				return nil, 0, 0, 0, e
+			}
+			tmpl, ok := templates[tid]
+			if !ok {
+				continue
+			}
+			msg, e := generate.Render(tmpl, rulesBy[tid], c, generate.Catalog(cat))
+			if e != nil {
+				return nil, 0, 0, 0, e
+			}
+			size := len(msg)
+			if tmpl.Protocol == "lme" {
+				size /= 2
+			}
+			sum += float64(size)
+		}
+		avg := sum / float64(samples)
+		payload := int64(avg * float64(a.count))
+		pcap := int64((avg + frameOverhead) * float64(a.count))
+		key := strings.ToUpper(a.protocol)
+		estimates[key] = protocolTraffic{
+			Protocol:        key,
+			Messages:        a.count,
+			AvgMessageBytes: avg,
+			EstPayloadBytes: payload,
+			EstPcapBytes:    pcap,
+		}
+		totalPayload += payload
+		totalPcap += pcap
+		totalMessages += a.count
 	}
-	avg = sum / float64(samples)
-	payloadBytes = int64(avg * float64(total))
-	const frameOverhead = 84 // Ethernet (14) + IP/TCP (40) + pcap record (~16), approximate
-	pcapBytes = int64((avg + frameOverhead) * float64(total))
-	return avg, payloadBytes, pcapBytes, nil
+
+	// With a single included protocol the scalar fields mirror that protocol
+	// exactly; otherwise they are the message-weighted totals across protocols.
+	if len(allocs) == 1 {
+		pe := estimates[strings.ToUpper(allocs[0].protocol)]
+		return estimates, pe.AvgMessageBytes, pe.EstPayloadBytes, pe.EstPcapBytes, nil
+	}
+	var avg float64
+	if totalMessages > 0 {
+		avg = float64(totalPayload) / float64(totalMessages)
+	}
+	return estimates, avg, totalPayload, totalPcap, nil
 }
 
 func (h *handlers) planNames(ctx context.Context) (map[string]string, error) {

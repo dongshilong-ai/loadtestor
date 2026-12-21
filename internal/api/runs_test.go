@@ -209,13 +209,22 @@ type planShardResp struct {
 	Seed       int64   `json:"seed"`
 }
 
+type protocolEstimateResp struct {
+	Protocol        string  `json:"protocol"`
+	Messages        int64   `json:"messages"`
+	AvgMessageBytes float64 `json:"avg_message_bytes"`
+	EstPayloadBytes int64   `json:"est_payload_bytes"`
+	EstPcapBytes    int64   `json:"est_pcap_bytes"`
+}
+
 type planResp struct {
-	Total           int64           `json:"total"`
-	WorkerCount     int             `json:"worker_count"`
-	Shards          []planShardResp `json:"shards"`
-	AvgMessageBytes float64         `json:"avg_message_bytes"`
-	EstPayloadBytes int64           `json:"est_payload_bytes"`
-	EstPcapBytes    int64           `json:"est_pcap_bytes"`
+	Total           int64                           `json:"total"`
+	WorkerCount     int                             `json:"worker_count"`
+	Shards          []planShardResp                 `json:"shards"`
+	AvgMessageBytes float64                         `json:"avg_message_bytes"`
+	EstPayloadBytes int64                           `json:"est_payload_bytes"`
+	EstPcapBytes    int64                           `json:"est_pcap_bytes"`
+	ByProtocol      map[string]protocolEstimateResp `json:"by_protocol"`
 }
 
 type createRunResp struct {
@@ -808,5 +817,121 @@ func TestPlanRunTrafficEstimateErrors(t *testing.T) {
 	}
 	if rec := do(t, h, http.MethodPost, "/api/v1/runs/plan", base+`"`+missingID+`"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing mix status = %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+// seedMixedProtocolMix registers a FIX template (weight 3) and an LME template
+// (weight 1) and a mix referencing both.
+func seedMixedProtocolMix(t *testing.T, fs *fakeStore) {
+	t.Helper()
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "order", Protocol: "fix", Body: "35=D\x0111=ABC\x0155=ALI\x01"}
+	fs.templates[tmplID2] = store.TemplateRecord{ID: tmplID2, Name: "market", Protocol: "lme", Body: "0A1B2C3D4E5F6071"}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "mixed", Items: []model.MixItem{
+		{TemplateID: tmplID, Weight: 3},
+		{TemplateID: tmplID2, Weight: 1},
+	}}
+}
+
+func TestPlanRunPerProtocolEstimate(t *testing.T) {
+	fs := newFakeStore()
+	seedMixedProtocolMix(t, fs)
+	h := NewRouterWithRuns(fs, nil)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_messages":400,"worker_count":2,"seed":1,"mix_id":"`+mixID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	if got.Total != 400 {
+		t.Fatalf("total = %d, want 400", got.Total)
+	}
+	fix, ok := got.ByProtocol["FIX"]
+	if !ok {
+		t.Fatal("by_protocol missing FIX")
+	}
+	bin, ok := got.ByProtocol["BIN"]
+	if !ok {
+		t.Fatal("by_protocol missing BIN")
+	}
+	if fix.Messages != 300 {
+		t.Errorf("FIX.messages = %d, want 300", fix.Messages)
+	}
+	if bin.Messages != 100 {
+		t.Errorf("BIN.messages = %d, want 100", bin.Messages)
+	}
+	if fix.EstPayloadBytes <= 0 || bin.EstPayloadBytes <= 0 {
+		t.Errorf("payloads must be positive: fix=%d bin=%d", fix.EstPayloadBytes, bin.EstPayloadBytes)
+	}
+	if fix.EstPayloadBytes+bin.EstPayloadBytes != got.EstPayloadBytes {
+		t.Errorf("overall payload %d != sum %d", got.EstPayloadBytes, fix.EstPayloadBytes+bin.EstPayloadBytes)
+	}
+	if fix.EstPcapBytes+bin.EstPcapBytes != got.EstPcapBytes {
+		t.Errorf("overall pcap %d != sum %d", got.EstPcapBytes, fix.EstPcapBytes+bin.EstPcapBytes)
+	}
+	if got.AvgMessageBytes <= 0 {
+		t.Errorf("avg_message_bytes = %v, want > 0", got.AvgMessageBytes)
+	}
+}
+
+func TestPlanRunPerProtocolFilterFix(t *testing.T) {
+	fs := newFakeStore()
+	seedMixedProtocolMix(t, fs)
+	h := NewRouterWithRuns(fs, nil)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_messages":400,"worker_count":2,"seed":1,"mix_id":"`+mixID+`","protocol":"fix"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	fix := got.ByProtocol["FIX"]
+	bin := got.ByProtocol["BIN"]
+	if fix.Messages != 400 {
+		t.Errorf("FIX.messages = %d, want 400", fix.Messages)
+	}
+	if bin.Messages != 0 || bin.EstPayloadBytes != 0 || bin.EstPcapBytes != 0 {
+		t.Errorf("BIN should be zero, got %+v", bin)
+	}
+}
+
+func TestPlanRunPerProtocolFilterAbsent(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{ID: tmplID, Name: "order", Protocol: "fix", Body: "35=D\x01"}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "fix-only", Items: []model.MixItem{
+		{TemplateID: tmplID, Weight: 1},
+	}}
+	h := NewRouterWithRuns(fs, nil)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_messages":400,"worker_count":2,"seed":1,"mix_id":"`+mixID+`","protocol":"bin"}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422, body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPlanRunPerProtocolNoMix(t *testing.T) {
+	h := NewRouterWithRuns(newFakeStore(), nil)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_messages":400,"worker_count":2,"seed":1}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	if got.Total != 400 {
+		t.Fatalf("total = %d, want 400", got.Total)
+	}
+	for _, key := range []string{"FIX", "BIN"} {
+		p, ok := got.ByProtocol[key]
+		if !ok {
+			t.Fatalf("by_protocol missing %s", key)
+		}
+		if p.Protocol != key {
+			t.Errorf("%s.protocol = %q", key, p.Protocol)
+		}
+		if p.Messages != 0 || p.AvgMessageBytes != 0 || p.EstPayloadBytes != 0 || p.EstPcapBytes != 0 {
+			t.Errorf("%s should be zero, got %+v", key, p)
+		}
 	}
 }
