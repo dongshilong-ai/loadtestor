@@ -29,13 +29,17 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
 
 - **Deterministic generation**: messages are built from templates + per-field rules, chosen
   by a weighted plan. Output is a pure function of `(seed, shard, index)`.
-- **Work slices**: a run is split into claimable slices (plan id, username, endpoint, message
-  range, rate). Workers atomically claim a slice, process it, mark it done, and **exit when
-  no slices remain**.
+- **Work slices**: a run is split into claimable slices carrying the traffic settings — plan
+  id, protocol, message range, rate and seed. Workers atomically claim a slice, process it,
+  mark it done, and **exit when no slices remain**.
 - **Worker users**: configured in **Settings** (name, endpoint, protocol, password, optional
   FIX comp IDs). An execution selects a pool of FIX/Binary users (random or manual); a worker
   claims a slice, identifies its protocol, and **leases a matching user only from that
   execution's selected pool**. If none is available it releases the slice and exits.
+- **Endpoint/capture coherence**: the worker deployment carries **no endpoints or traffic
+  settings**. A worker publishes the endpoint of the user it leases to a pod-local file; the
+  capture sidecar starts `tcpdump` for exactly that endpoint and signals ready before the
+  worker sends.
 - **Mixed-protocol executions**: an execution runs every protocol present in its message mix
   unless filtered (`Mixed` / `FIX only` / `Binary only`). Each protocol has its **own worker
   count and rate**; work is split into **protocol-specific slices**, so one execution can
@@ -53,7 +57,7 @@ capture → parse/correlate → FIX/BIN stats (PostgreSQL) → UI reporting
 | **Rule** | One field's value mechanism: increase/decrease (`seq`), range (`int_range`/`decimal_range`), list (`choice`/`weighted`), `normal`/`lookup`/`timestamp`, or **`ref`** (e.g. `OrigClOrdID` → a prior order's `ClOrdID`, previous or random). |
 | **Plan** | A weighted mix of templates (pure content; no load settings). |
 | **Execution** | A message mix + `target_messages` + per-protocol worker counts/rates + a selected FIX/Binary user pool + a seed. Work is split into protocol-specific slices; duration is derived. |
-| **Slice** | A claimable unit carrying plan id, username, endpoint, message range and rate. |
+| **Slice** | A claimable unit carrying plan id, protocol, message range, rate and seed; the effective endpoint and password come from the leased user. |
 | **Worker user** | A configured credential (name, endpoint `host:port`, protocol FIX/BIN, password, optional FIX sender/target comp IDs) leased exclusively by a worker while it processes a slice. |
 | **Stats** | Per protocol (FIX / BIN): mean, min, max, p50/p80/p90/p99 turnaround. |
 
@@ -195,8 +199,10 @@ The chart renders a **worker Job** with `completions`/`parallelism = worker.repl
 when `worker.runId` is set), a shared **ConfigMap** (`worker.json`, mounted at
 `/etc/loadtest/worker.json`), an optional RWX **PVC**, and an optional **tcpdump sidecar**.
 Worker credentials come from **Settings** (per user, stored in PostgreSQL) and are leased via
-the API, so no shared password Secret is required. Workers drain the slice queue and exit, so
-the Job completes automatically.
+the API, so no shared password Secret is required. The worker and capture sidecar share a
+pod-local `/run/loadtest` volume: the sidecar follows the worker's leased endpoint and the
+worker waits for capture-ready before sending. No endpoints are configured in the deployment.
+Workers drain the slice queue and exit, so the Job completes automatically.
 
 ```bash
 kubectl port-forward svc/loadtest-api 8080:80 -n loadtest
@@ -300,8 +306,7 @@ client-go orchestrator (and a no-op local mode), and the Helm chart.
   `simulate` drains slices quickly; live mode marks slices `FAILED`).
 - pcap **segment discovery → FIX/BIN correlation → Parquet + HDR histograms** (the analysis
   pipeline). Stats shown in the demo are illustrative until this lands.
-- Per-slice capture endpoint filtering; retention/cleanup; `kind` integration test; scale
-  runbook.
+- Retention/cleanup; `kind` integration test; scale runbook.
 
 **Validation & credential notes:** credential testing covers TCP **connectivity** for both
 protocols; **FIX** login/logoff is a minimal FIX 4.2 logon test (requires sender/target comp

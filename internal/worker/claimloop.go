@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -32,8 +35,8 @@ func (p *SimulatedProcessor) Process(ctx context.Context, s Slice, u WorkerCred)
 	if p.MaxMessages > 0 && count > p.MaxMessages {
 		count = p.MaxMessages
 	}
-	log.Printf("simulated slice: plan=%s user=%s endpoint=%s protocol=%s start=%d count=%d rate=%.2f password_bytes=%d",
-		s.PlanID, u.Name, u.Endpoint, u.Protocol, s.MessageStart, count, s.Rate, len(u.Password))
+	log.Printf("simulated slice: plan=%s user=%s endpoint=%s protocol=%s start=%d count=%d rate=%.2f seed=%d password_bytes=%d",
+		s.PlanID, u.Name, u.Endpoint, u.Protocol, s.MessageStart, count, s.Rate, s.Seed, len(u.Password))
 
 	delay := time.Duration(count) * time.Millisecond
 	if delay > 200*time.Millisecond {
@@ -63,10 +66,56 @@ func (p *LiveProcessor) Process(context.Context, Slice, WorkerCred) error {
 }
 
 const (
-	claimMaxAttempts = 5
-	claimRetryBase   = 100 * time.Millisecond
-	claimRetryMax    = 2 * time.Second
+	claimMaxAttempts    = 5
+	claimRetryBase      = 100 * time.Millisecond
+	claimRetryMax       = 2 * time.Second
+	captureStartDelay   = 200 * time.Millisecond
+	captureReadyTimeout = 5 * time.Second
 )
+
+// waitForCaptureReady waits until the capture sidecar reports it is running
+// tcpdump for the given endpoint. This guarantees the worker and capturer use
+// the same endpoint before traffic is sent.
+func waitForCaptureReady(ctx context.Context, path, endpoint string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if body, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(body)) == endpoint {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for capture of %s", endpoint)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// publishEndpoint atomically writes the current capture endpoint for the
+// sidecar. The file is replaced via rename so the sidecar never reads a partial
+// value.
+func publishEndpoint(path, endpoint string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".endpoint-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.WriteString(endpoint + "\n"); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
 
 type Runner struct {
 	Client       Claimer
@@ -113,6 +162,28 @@ func (r *Runner) Run(ctx context.Context) (processed int, err error) {
 				log.Printf("release slice %d: %v", slice.ID, rerr)
 			}
 			return processed, nil
+		}
+
+		// Publish the leased endpoint for the capture sidecar so it captures the same
+		// target the worker is about to use. When a ready file is configured, wait for
+		// the sidecar to confirm tcpdump is running for this endpoint before sending.
+		if path := os.Getenv("CAPTURE_ENDPOINT_FILE"); path != "" && cred.Endpoint != "" {
+			if werr := publishEndpoint(path, cred.Endpoint); werr != nil {
+				log.Printf("publish capture endpoint %q: %v", cred.Endpoint, werr)
+			} else if readyPath := os.Getenv("CAPTURE_READY_FILE"); readyPath != "" {
+				if rerr := waitForCaptureReady(ctx, readyPath, cred.Endpoint, captureReadyTimeout); rerr != nil {
+					log.Printf("capture not ready for %q: %v", cred.Endpoint, rerr)
+				}
+			} else {
+				select {
+				case <-time.After(captureStartDelay):
+				case <-ctx.Done():
+					if rerr := r.Client.ReleaseUser(ctx, cred.ID, r.WorkerID); rerr != nil {
+						log.Printf("release user %s: %v", cred.ID, rerr)
+					}
+					return processed, ctx.Err()
+				}
+			}
 		}
 
 		if err := r.Processor.Process(ctx, *slice, *cred); err != nil {

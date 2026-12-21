@@ -37,10 +37,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: CAPTURE_ENDPOINT_FILE
+              value: /run/loadtest/endpoint
+            - name: CAPTURE_READY_FILE
+              value: /run/loadtest/capture-ready
           volumeMounts:
             - name: worker-config
               mountPath: /etc/loadtest
               readOnly: true
+            - name: runtime
+              mountPath: /run/loadtest
             {{- if .Values.pvc.enabled }}
             - name: captures
               mountPath: /captures
@@ -51,20 +57,27 @@ spec:
         - name: capture
           image: {{ .Values.worker.capture.image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["/capture.sh"]
+          command: ["/scripts/capture.sh"]
           env:
             - name: CAPTURE_DIR
               value: /captures
             - name: ROTATE_MB
               value: {{ .Values.worker.capture.rotateMB | quote }}
-            - name: CAPTURE_FILTER
-              value: {{ .Values.worker.capture.filter | quote }}
+            - name: CAPTURE_ENDPOINT_FILE
+              value: /run/loadtest/endpoint
+            - name: CAPTURE_READY_FILE
+              value: /run/loadtest/capture-ready
           securityContext:
             capabilities:
               add: ["NET_RAW"]
           volumeMounts:
             - name: captures
               mountPath: /captures
+            - name: runtime
+              mountPath: /run/loadtest
+            - name: capture-script
+              mountPath: /scripts
+              readOnly: true
           resources:
 {{ toYaml .Values.worker.capture.resources | indent 12 }}
         {{- end }}
@@ -72,6 +85,12 @@ spec:
         - name: worker-config
           configMap:
             name: {{ include "loadtest.workerConfigName" . }}
+        - name: runtime
+          emptyDir: {}
+        - name: capture-script
+          configMap:
+            name: {{ include "loadtest.fullname" . }}-capture-script
+            defaultMode: 0555
         {{- if .Values.pvc.enabled }}
         - name: captures
           persistentVolumeClaim:

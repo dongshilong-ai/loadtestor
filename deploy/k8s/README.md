@@ -36,12 +36,19 @@ kubectl -n loadtest create secret generic loadtest-pg \
 
 ## 4. Build the capture image
 
-The capture sidecar runs `/capture.sh`, so `REPLACE_CAPTURE_IMAGE` must bake
-`sidecar-capture.sh` into the image at that path, for example:
+The capture sidecar now uses a **dynamic endpoint**: the worker publishes the user/endpoint
+it leases to a shared `/run/loadtest` volume and waits for the capture sidecar to signal
+ready. The capture script is provided by a ConfigMap (the Helm chart mounts
+`files/capture.sh`); for plain manifests create one from this repo:
 
-```dockerfile
-COPY sidecar-capture.sh /capture.sh
+```bash
+kubectl create configmap capture-script -n loadtest \
+  --from-file=capture.sh=deploy/k8s/sidecar-capture.sh
 ```
+
+`REPLACE_CAPTURE_IMAGE` therefore only needs `tcpdump` and a POSIX shell (mount the script at
+`/scripts/capture.sh`). The worker Job receives **no endpoint/seed/traffic parameters** — they
+come from the claimed work slice and the leased user.
 
 ## 5. Apply
 

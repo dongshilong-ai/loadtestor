@@ -23,6 +23,7 @@ type Slice struct {
 	MessageStart int64      `json:"message_start"`
 	MessageCount int64      `json:"message_count"`
 	Rate         float64    `json:"rate"`
+	Seed         int64      `json:"seed"`
 	Status       string     `json:"status"`
 	ClaimedBy    string     `json:"claimed_by"`
 	ClaimedAt    *time.Time `json:"claimed_at"`

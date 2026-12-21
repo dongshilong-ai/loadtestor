@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "loadtest.fullname" . }}-capture-script
+  labels:
+    {{- include "loadtest.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+data:
+  capture.sh: |
+{{ .Files.Get "files/capture.sh" | indent 4 }}

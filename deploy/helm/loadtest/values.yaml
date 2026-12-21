@@ -48,12 +48,12 @@ worker:
     requests: { cpu: 100m, memory: 128Mi }
     limits: { cpu: 500m, memory: 512Mi }
   capture:
-    # Capture sidecar (tcpdump). Per-slice endpoint filtering is a TODO; when
-    # enabled it captures the pod's traffic into the shared PVC.
+    # Capture sidecar (tcpdump). It follows the endpoint the worker leases from
+    # the work slice (published via a shared pod-local file) and signals ready
+    # before the worker sends. No static endpoints are configured here.
     enabled: false
     image: example/loadtest-capture:latest
     rotateMB: 100
-    filter: "tcp"
     resources:
       requests: { cpu: 100m, memory: 128Mi }
       limits: { cpu: 500m, memory: 1Gi }

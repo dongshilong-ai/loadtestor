@@ -20,6 +20,7 @@ type SliceRecord struct {
 	MessageStart int64      `json:"message_start"`
 	MessageCount int64      `json:"message_count"`
 	Rate         float64    `json:"rate"`
+	Seed         int64      `json:"seed"`
 	Status       string     `json:"status"`
 	ClaimedBy    string     `json:"claimed_by"`
 	ClaimedAt    *time.Time `json:"claimed_at"`
@@ -37,10 +38,10 @@ func (db *DB) CreateSlices(ctx context.Context, slices []SliceRecord) error {
 		if s.PlanID != "" {
 			planID = s.PlanID
 		}
-		rows[i] = []any{s.RunID, planID, s.Username, s.Protocol, s.Endpoint, s.MessageStart, s.MessageCount, s.Rate, "PENDING"}
+		rows[i] = []any{s.RunID, planID, s.Username, s.Protocol, s.Endpoint, s.MessageStart, s.MessageCount, s.Rate, s.Seed, "PENDING"}
 	}
 	_, err := db.Pool.CopyFrom(ctx, pgx.Identifier{"run_slices"},
-		[]string{"run_id", "plan_id", "username", "protocol", "endpoint", "message_start", "message_count", "rate", "status"},
+		[]string{"run_id", "plan_id", "username", "protocol", "endpoint", "message_start", "message_count", "rate", "seed", "status"},
 		pgx.CopyFromRows(rows))
 	if err != nil {
 		return fmt.Errorf("insert run slices: %w", err)
@@ -57,10 +58,10 @@ func (db *DB) ClaimSlice(ctx context.Context, runID, workerID string) (SliceReco
 		WHERE id = (SELECT id FROM run_slices WHERE run_id=$1 AND status='PENDING'
 		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
 		RETURNING id,run_id::text,COALESCE(plan_id::text,''),username,protocol,endpoint,message_start,
-		          message_count,rate,status,COALESCE(claimed_by,''),claimed_at,completed_at,attempts`,
+		          message_count,rate,seed,status,COALESCE(claimed_by,''),claimed_at,completed_at,attempts`,
 		runID, workerID).
 		Scan(&s.ID, &s.RunID, &planID, &s.Username, &s.Protocol, &s.Endpoint, &s.MessageStart, &s.MessageCount,
-			&s.Rate, &s.Status, &claimedBy, &claimedAt, &completedAt, &s.Attempts)
+			&s.Rate, &s.Seed, &s.Status, &claimedBy, &claimedAt, &completedAt, &s.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SliceRecord{}, false, nil
 	}

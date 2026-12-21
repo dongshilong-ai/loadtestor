@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -178,6 +180,54 @@ func TestRunnerLeasesUserProcessesAndReleases(t *testing.T) {
 		if claimer.userReleases[i] != want {
 			t.Errorf("release[%d] = %#v, want %#v", i, claimer.userReleases[i], want)
 		}
+	}
+}
+
+func TestRunnerPublishesCaptureEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	endpointFile := filepath.Join(dir, "endpoint")
+	readyFile := filepath.Join(dir, "capture-ready")
+	t.Setenv("CAPTURE_ENDPOINT_FILE", endpointFile)
+	t.Setenv("CAPTURE_READY_FILE", readyFile)
+
+	s1 := Slice{ID: 1, RunID: "run-1", Protocol: "fix", Seed: 42}
+	u1 := &WorkerCred{ID: "user-1", Name: "alice", Endpoint: "10.0.0.5:9000", Protocol: "fix", Password: "pw"}
+	if err := os.WriteFile(readyFile, []byte("10.0.0.5:9000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	claimer := &fakeClaimer{slices: []*Slice{&s1}, users: []*WorkerCred{u1}}
+	proc := &fakeProcessor{}
+	runner := &Runner{Client: claimer, WorkerID: "worker-1", Processor: proc, Sleep: noSleep}
+
+	if _, err := runner.Run(context.Background()); err != nil {
+		t.Fatalf("Run error: %v", err)
+	}
+	body, err := os.ReadFile(endpointFile)
+	if err != nil {
+		t.Fatalf("read endpoint file: %v", err)
+	}
+	if got := strings.TrimSpace(string(body)); got != "10.0.0.5:9000" {
+		t.Fatalf("endpoint file = %q, want 10.0.0.5:9000", got)
+	}
+	if len(proc.processed) != 1 {
+		t.Fatalf("processed = %d, want 1", len(proc.processed))
+	}
+	if proc.processed[0].slice.Seed != 42 {
+		t.Errorf("slice seed = %d, want 42", proc.processed[0].slice.Seed)
+	}
+}
+
+func TestWaitForCaptureReady(t *testing.T) {
+	dir := t.TempDir()
+	readyFile := filepath.Join(dir, "capture-ready")
+	if err := os.WriteFile(readyFile, []byte("10.0.0.5:9000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForCaptureReady(context.Background(), readyFile, "10.0.0.5:9000", time.Second); err != nil {
+		t.Fatalf("wait ready: %v", err)
+	}
+	if err := waitForCaptureReady(context.Background(), readyFile, "10.0.0.6:9000", 50*time.Millisecond); err == nil {
+		t.Fatal("expected timeout for a different endpoint")
 	}
 }
 

@@ -827,6 +827,7 @@ func (h *handlers) createRun(w http.ResponseWriter, r *http.Request) {
 				MessageStart: s.StartIndex,
 				MessageCount: s.Count,
 				Rate:         s.Rate,
+				Seed:         rec.Seed,
 				Status:       string(model.StatePending),
 			})
 			sliceIdx++

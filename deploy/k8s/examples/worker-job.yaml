@@ -1,7 +1,11 @@
-# Representative worker Job. The coordinator renders an equivalent Job per run
-# (see internal/coordinator/jobspec.go); this file illustrates the rendered
-# shape for manual testing and is NOT applied verbatim in production. The run
-# id, seed, and endpoint values below are placeholders.
+# Representative worker Job (illustrative; not applied verbatim in production).
+#
+# The worker claims an unstarted work slice from the API. The slice carries the
+# traffic settings (message mix, protocol, volumes, seed, endpoint) and the
+# worker leases a configured user/password for that protocol. The worker
+# therefore receives NO endpoint/traffic parameters here. The capture sidecar
+# follows the endpoint the worker leases via a pod-local file and only starts
+# sending after it signals readiness, so both containers use the same endpoint.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -13,7 +17,6 @@ metadata:
 spec:
   completions: 2
   parallelism: 2
-  completionMode: Indexed
   backoffLimit: 0
   ttlSecondsAfterFinished: 600
   template:
@@ -27,27 +30,26 @@ spec:
         - name: worker
           image: REPLACE_WORKER_IMAGE
           env:
+            - name: WORKER_CONFIG
+              value: /etc/loadtest/worker.json
             - name: RUN_ID
               value: run-example
-            - name: SEED
-              value: "1"
-            - name: ENDPOINTS
-              value: "10.0.0.1:9876,10.0.0.2:9876"
-            - name: CAPTURE_DIR
-              value: /captures
-            - name: WORKER_SPEC
-              value: /config/shards.json
-            # Stable completion index annotation on Kubernetes 1.28+. On older
-            # clusters fall back to controller.kubernetes.io/pod-index.
-            - name: JOB_COMPLETION_INDEX
+            - name: CAPTURE_ENDPOINT_FILE
+              value: /run/loadtest/endpoint
+            - name: CAPTURE_READY_FILE
+              value: /run/loadtest/capture-ready
+            - name: POD_NAME
               valueFrom:
                 fieldRef:
-                  fieldPath: "metadata.annotations['batch.kubernetes.io/job-completion-index']"
+                  fieldPath: metadata.name
           volumeMounts:
+            - name: worker-config
+              mountPath: /etc/loadtest
+              readOnly: true
+            - name: runtime
+              mountPath: /run/loadtest
             - name: captures
               mountPath: /captures
-            - name: run-example-shards
-              mountPath: /config
           resources:
             requests:
               cpu: 100m
@@ -57,20 +59,27 @@ spec:
               memory: 512Mi
         - name: capture
           image: REPLACE_CAPTURE_IMAGE
-          command: ["/capture.sh"]
+          command: ["/scripts/capture.sh"]
           env:
-            - name: ENDPOINTS
-              value: "10.0.0.1:9876,10.0.0.2:9876"
             - name: CAPTURE_DIR
               value: /captures
             - name: ROTATE_MB
               value: "100"
+            - name: CAPTURE_ENDPOINT_FILE
+              value: /run/loadtest/endpoint
+            - name: CAPTURE_READY_FILE
+              value: /run/loadtest/capture-ready
           securityContext:
             capabilities:
               add: ["NET_RAW"]
           volumeMounts:
             - name: captures
               mountPath: /captures
+            - name: runtime
+              mountPath: /run/loadtest
+            - name: capture-script
+              mountPath: /scripts
+              readOnly: true
           resources:
             requests:
               cpu: 100m
@@ -79,9 +88,15 @@ spec:
               cpu: 500m
               memory: 1Gi
       volumes:
+        - name: worker-config
+          configMap:
+            name: worker-config
+        - name: capture-script
+          configMap:
+            name: capture-script
+            defaultMode: 0555
+        - name: runtime
+          emptyDir: {}
         - name: captures
           persistentVolumeClaim:
             claimName: loadtest-captures
-        - name: run-example-shards
-          configMap:
-            name: run-example-shards

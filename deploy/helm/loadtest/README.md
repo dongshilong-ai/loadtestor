@@ -13,12 +13,17 @@ slices remain — so the Job completes automatically.
   worker pod (API base URL, run id, poll/limits).
 - **Worker credentials**: configured in the API/UI **Settings** (per user: name, endpoint,
   protocol, password) and leased by workers via the API.
+- **Dynamic capture**: the worker and capture sidecar share a pod-local `/run/loadtest`
+  volume. The worker publishes the endpoint of the user it leases; the sidecar starts
+  `tcpdump` for exactly that endpoint and writes a **capture-ready** file, and the worker
+  waits for it before sending. No endpoint/traffic settings are configured in the deployment.
 - **PVC** (optional): shared `ReadWriteMany` capture/Parquet volume.
 - **RBAC** (optional): for `api.orchestrator=k8s`.
 
-Each **work slice** contains the plan id, username, endpoint, message range and rate. The
+Each **work slice** carries the plan id, protocol, message range, rate and **seed**. The
 worker identifies the slice's protocol and **leases an available matching user** (name,
-endpoint, password) from Settings, using it to talk to the target endpoint.
+endpoint, password) from Settings, using it to talk to the target endpoint. The worker
+deployment receives no endpoints or traffic settings.
 
 ## Prerequisites
 
@@ -73,7 +78,7 @@ curl http://localhost:8080/api/v1/runs/<run-id>/slices/status
 | `worker.runId` | `""` | Run to process; Job is rendered only when set |
 | `worker.mode` | `simulate` | `simulate` or `live` (live needs the in-house FIX/LME client) |
 | `worker.apiBaseUrl` | computed | Defaults to `http://<release>-loadtest-api:<api.service.port>` |
-| `worker.capture.enabled` | `false` | tcpdump sidecar writing to the PVC |
+| `worker.capture.enabled` | `false` | tcpdump sidecar that follows the worker's leased endpoint (dynamic, via a shared pod file) |
 
 ## Security notes
 

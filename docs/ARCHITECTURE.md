@@ -35,17 +35,17 @@ interface**, turnaround uses a **single clock — no cross-host skew**.
    |  Templates / Plans / Runs  •  plan & launch  •  status & results         |
    +---------------------------------+----------------------------------------+
                                      | launch (RunSpec: plan, shards, target,
-                                     |   workers, rate, endpoints, user, creds)
+                                     |   workers, rate, user pool)
                                      v
    +---------------------- Backend Orchestrator (separate) -------------------+
-   |  provision / tear down worker pods   •   inject user, endpoints, creds  |
+   |  provision / tear down worker pods   •   inject workload config         |
    |  watch Job/Pod status + worker heartbeats   •   report / reconcile      |
    +--------+---------------------------------------------+-------------------+
             | k8s API: create/delete Job, CM, Secret      ^ watch/poll status
             v                                             | + run_events
    +-------------------------- Run = Job (N worker pods) --+------------------+
    |  Pod i                                                                   |
-   |    [ Load Worker ]  user + endpoint + credentials (Secret/ConfigMap)     |
+   |    [ Load Worker ]  claims slice; leases user (endpoint/password)         |
    |         | sends FIX / LME-binary orders                                  |
    |         v                                                                |
    |    gateway endpoint(s)                                                   |
@@ -59,7 +59,7 @@ interface**, turnaround uses a **single clock — no cross-host skew**.
    +--------------------------------------------------------------------------+
 
    PostgreSQL: control + per-protocol aggregates     Secrets: per-run credentials
-   ConfigMap: per-run shards/endpoints               run_events: progress/health
+   ConfigMap: worker/run config                      run_events: progress/health
 ```
 
 The architecture is deliberately **capture-first / file-based batch** ("Approach B"): it
@@ -92,9 +92,9 @@ is the only component with Kubernetes write access and credential material**.
 | **Control Plane API/UI** | CRUD for templates/rules/plans, launch runs, status, results; embeds the SPA. | Go `net/http` (1.22 `ServeMux`), `go:embed`, React + MUI |
 | **Run Planner / Coordinator (control plane)** | Run state machine (`PENDING→RUNNING→PARSING→FINALIZING→COMPLETED`), shard planning, builds the **RunSpec**, hands it to the Backend Orchestrator, exposes status/results. No direct Kubernetes access. | Pure Go |
 | **Backend Orchestrator (separate deployment)** | Receives a RunSpec; **provisions and tears down** the worker Job (N pods); injects the per-run **user**, **target endpoints**, and **credentials** (ConfigMap + Secret); **watches** Job/Pod status and worker heartbeats to monitor each node's progress; retries/replaces failed pods, marks shards failed; reports state back. | Go; `client-go` (Jobs, Pods, Secrets, ConfigMaps), informers/watches, RBAC, per-run ServiceAccount |
-| **Credentials & run config** | Per-run user + credential material as a Kubernetes **Secret**; shard plan + target endpoints as a **ConfigMap**, mounted into each worker pod. Never returned by the API or written to logs. | k8s Secrets / ConfigMaps, RBAC scoping |
-| **Load Worker** | **Claims an unprocessed protocol-specific slice** (plan id, protocol, username, endpoint, range, rate), leases a matching configured user **from the execution's selected pool**, renders messages for that protocol, rate-limits sends, reconnects with backoff, and **exits when no slices remain or no matching user is available**. | Go; `Session` interface; token-bucket scheduler; claim/complete API |
-| **Capture sidecar** | Captures traffic to/from the target endpoints into rotating pcap files (BPF filter built from the run's endpoints). | `tcpdump -i any -nn -s 0 -B 4096 -C <MB>`, `CAP_NET_RAW` |
+| **Worker users & credentials** | Configured in **Settings** (PostgreSQL) and selected per execution; workers lease a matching user (endpoint + password) via the API at claim time. Passwords are write-only via the API and never logged. | PostgreSQL, API claim/release, RBAC |
+| **Load Worker** | **Claims an unprocessed protocol-specific slice** (plan id, protocol, message range, rate, seed), leases a matching configured user **from the execution's selected pool** (endpoint/password), renders messages for that protocol, rate-limits sends, reconnects with backoff, and **exits when no slices remain or no matching user is available**. | Go; `Session` interface; token-bucket scheduler; claim/complete API |
+| **Capture sidecar** | Follows the endpoint the worker leases via a shared pod-local file, starts `tcpdump` for exactly that endpoint, and signals capture-ready before the worker sends; no static endpoints. | `tcpdump -i any -nn -s 0 -B 4096 -C <MB>`, `CAP_NET_RAW` |
 | **Parse / Ingest** | Parse pcap (FIX + LME binary), correlate orders, compute deltas, write Parquet + per-protocol aggregates, delete pcap. | `pcapgo`, in-house decoders, HDR histograms, Parquet *(deferred)* |
 | **Store** | Control tables + per-protocol aggregates; per-interval latency percentiles. | PostgreSQL 17, `pgx/v5`, `CopyFrom`, advisory-locked migrations |
 | **Results** | Timeseries/percentiles (FIX vs BIN) from PG; per-order drill-down from Parquet. | SQL; DuckDB over Parquet *(deferred)* |
@@ -145,10 +145,10 @@ to their template; a **plan** is a weighted mix of templates.
   manual) and a seed (new or from history); the pool scopes user leasing and the seed makes
   message generation reproducible.
 - **Claim / Execute** — each worker claims an unprocessed **protocol-specific slice** (plan
-  id, protocol, username, endpoint, range, rate), leases a matching user **from the
-  execution's selected user pool** (using its password), sends at the configured rate, marks
-  the slice done, and **exits when no slices remain or no user is available**; capture
-  sidecars write pcap.
+  id, protocol, range, rate, seed), leases a matching user **from the execution's selected
+  user pool** (endpoint + password), publishes that endpoint to the capture sidecar, waits
+  for capture-ready, sends at the configured rate, marks the slice done, and **exits when no
+  slices remain or no user is available**.
 - **Monitor** — the orchestrator watches Job/Pod status and worker heartbeats/events, updates
   per-node progress, replaces failed pods within the retry budget or marks shards failed, and
   reports run state back. `GET /runs/{id}/slices/status` reports processed slice counts.
@@ -162,8 +162,10 @@ to their template; a **plan** is a weighted mix of templates.
 - **User identity & credentials**: each run specifies a user and references credential
   material held in a Kubernetes **Secret**. The orchestrator mounts/injects it only into the
   worker pods; it is never surfaced by the API or written to logs.
-- **Target endpoints**: supplied in the RunSpec, materialized in the run ConfigMap, and used
-  both by the worker sessions and to build the capture BPF filter.
+- **Endpoints & capture coherence**: the execution selects FIX/Binary users; workers lease a
+  user and publish its endpoint to the pod-local capture file. The capture sidecar starts
+  tcpdump for exactly that endpoint and signals ready before the worker sends. No endpoints
+  are configured in the deployment.
 - **Least privilege**: only the orchestrator has RBAC to create/delete Jobs and read the
   scoped Secrets; workers run under a per-run ServiceAccount with no Kubernetes write access.
 - **Monitoring & reconciliation**: a watch/reconcile loop compares the desired node count
