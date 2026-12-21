@@ -1,6 +1,8 @@
 import type {
   CreateRunInput,
   CreateRunResult,
+  EstimateExecutionInput,
+  ExecutionEstimate,
   ImportResult,
   Plan,
   PlanInput,
@@ -21,9 +23,12 @@ import type {
 } from "./types";
 
 export class ApiError extends Error {
-  constructor(message: string) {
+  status?: number;
+
+  constructor(message: string, status?: number) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
   }
 }
 
@@ -52,7 +57,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       const err = (data as { error?: unknown }).error;
       if (typeof err === "string" && err) message = err;
     }
-    throw new ApiError(message);
+    throw new ApiError(message, res.status);
   }
 
   return data as T;
@@ -81,7 +86,7 @@ async function requestText<T>(method: string, path: string, body: string): Promi
       const err = (data as { error?: unknown }).error;
       if (typeof err === "string" && err) message = err;
     }
-    throw new ApiError(message);
+    throw new ApiError(message, res.status);
   }
 
   return data as T;
@@ -114,6 +119,8 @@ export const api = {
   listRuns: () => request<Run[]>("GET", "/api/v1/runs"),
   createRun: (input: CreateRunInput) =>
     request<CreateRunResult>("POST", "/api/v1/runs", input),
+  estimateExecution: (input: EstimateExecutionInput) =>
+    request<ExecutionEstimate>("POST", "/api/v1/runs/plan", input),
   getRun: (id: string) => request<RunDetail>("GET", `/api/v1/runs/${id}`),
   getRunStatus: (id: string) =>
     request<RunStatus>("GET", `/api/v1/runs/${id}/status`),

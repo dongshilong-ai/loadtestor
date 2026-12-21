@@ -50,7 +50,24 @@ export function protocolLabel(value?: string | null): string {
   const normalized = value.toLowerCase();
   if (normalized === "fix") return "FIX";
   if (normalized === "lme" || normalized === "bin") return "Binary";
+  if (normalized === "mixed") return "Mixed";
   return value;
+}
+
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n === 0) {
+    return "0 B";
+  }
+  let value = Math.abs(n);
+  let unit = 0;
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const sign = n < 0 ? "-" : "";
+  return `${sign}${value.toFixed(2)} ${BYTE_UNITS[unit]}`;
 }
 
 // Compact human count, e.g. 300000000 -> "300M", 1500000 -> "1.5M", 5000 -> "5K".

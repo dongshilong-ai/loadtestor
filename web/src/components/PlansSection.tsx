@@ -29,7 +29,7 @@ import {
 import { api } from "../api";
 import type { Plan, Run, Template } from "../types";
 import { errorMessage, type NotifyFn, useNotifier } from "../notify";
-import { formatDateTime, formatDuration, formatNum } from "../format";
+import { formatDateTime, formatDuration, formatNum, protocolLabel } from "../format";
 import SectionHeader from "./SectionHeader";
 import StateChip from "./StateChip";
 import PlanPreview from "./PlanPreview";
@@ -339,6 +339,19 @@ export default function PlansSection({
   const selected = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0];
   const templateName = (id: string) =>
     templates.find((template) => template.id === id)?.name ?? id;
+  const selectedProtocolLabels = selected
+    ? Array.from(
+        new Set(
+          selected.items
+            .map(
+              (item) =>
+                templates.find((template) => template.id === item.template_id)?.protocol,
+            )
+            .filter((protocol): protocol is string => Boolean(protocol))
+            .map((protocol) => protocolLabel(protocol)),
+        ),
+      )
+    : [];
 
   const remove = async (plan: Plan) => {
     if (!window.confirm(`Delete message mix "${plan.name}"?`)) return;
@@ -440,6 +453,19 @@ export default function PlansSection({
                   {selected.items.length} message
                   {selected.items.length === 1 ? "" : "s"}
                 </Typography>
+                {selectedProtocolLabels.length > 0 && (
+                  <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
+                    {selectedProtocolLabels.map((label) => (
+                      <Chip
+                        key={label}
+                        size="small"
+                        label={label}
+                        variant="outlined"
+                        color={label === "Binary" ? "secondary" : "primary"}
+                      />
+                    ))}
+                  </Stack>
+                )}
               </Box>
               <Button
                 variant="contained"

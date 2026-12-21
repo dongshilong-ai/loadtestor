@@ -24,6 +24,30 @@ export interface Plan {
   items: PlanItem[];
 }
 
+export interface ProtocolEstimate {
+  protocol: string;
+  messages: number;
+  avg_message_bytes: number;
+  est_payload_bytes: number;
+  est_pcap_bytes: number;
+}
+
+export interface ExecutionEstimate {
+  total: number;
+  worker_count: number;
+  shards: Array<{
+    id: number;
+    start_index: number;
+    count: number;
+    rate: number;
+    seed: number;
+  }>;
+  avg_message_bytes: number;
+  est_payload_bytes: number;
+  est_pcap_bytes: number;
+  by_protocol: Record<string, ProtocolEstimate>;
+}
+
 export interface Run {
   id: string;
   name: string;
@@ -60,6 +84,7 @@ export interface Shard {
   start_index: number;
   count: number;
   rate: number;
+  protocol?: string;
   state: string;
 }
 
@@ -121,6 +146,16 @@ export interface CreateRunInput {
   rate_per_worker: number;
   endpoints: string[];
   seed: number;
+}
+
+export interface EstimateExecutionInput {
+  target_messages?: number;
+  target_rate?: number;
+  duration_sec?: number;
+  worker_count: number;
+  seed: number;
+  mix_id: string;
+  protocol: string;
 }
 
 export interface WorkerUser {

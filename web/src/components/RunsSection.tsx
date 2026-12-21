@@ -230,6 +230,7 @@ function RunDetailView({
             <TableCell align="right">start_index</TableCell>
             <TableCell align="right">count</TableCell>
             <TableCell align="right">rate</TableCell>
+            <TableCell>protocol</TableCell>
             <TableCell>state</TableCell>
           </TableRow>
         </TableHead>
@@ -240,6 +241,7 @@ function RunDetailView({
               <TableCell align="right">{formatNum(shard.start_index)}</TableCell>
               <TableCell align="right">{formatNum(shard.count)}</TableCell>
               <TableCell align="right">{shard.rate}</TableCell>
+              <TableCell>{protocolLabel(shard.protocol ?? "fix")}</TableCell>
               <TableCell>
                 <StateChip state={shard.state} />
               </TableCell>
@@ -247,7 +249,7 @@ function RunDetailView({
           ))}
           {shards.length === 0 && (
             <TableRow>
-              <TableCell colSpan={5}>
+              <TableCell colSpan={6}>
                 <Typography color="text.secondary">No shards.</Typography>
               </TableCell>
             </TableRow>
