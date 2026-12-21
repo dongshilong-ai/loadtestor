@@ -1,6 +1,6 @@
 import { useState } from "react";
 import BarChartIcon from "@mui/icons-material/BarChart";
-import { Box, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Box, Chip, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import type { RunStats } from "../types";
 import { formatMs, formatNum, protocolLabel } from "../format";
 
@@ -88,16 +88,17 @@ function PercentileRow({
 
 export default function RunResults({
   statsByProtocol,
+  protocols,
 }: {
   statsByProtocol: Record<string, RunStats | null>;
+  protocols: Protocol[];
 }) {
-  const fixStats = statsByProtocol.FIX ?? null;
-  const binStats = statsByProtocol.BIN ?? null;
-
+  const available: Protocol[] = protocols.length > 0 ? protocols : ["FIX", "BIN"];
   const [selected, setSelected] = useState<Protocol | null>(null);
-  const auto: Protocol = !fixStats && binStats ? "BIN" : "FIX";
-  const active = selected ?? auto;
-  const stats = active === "FIX" ? fixStats : binStats;
+  const fallback: Protocol = available.find((p) => statsByProtocol[p]) ?? available[0];
+  const active: Protocol = selected && available.includes(selected) ? selected : fallback;
+  const stats = statsByProtocol[active] ?? null;
+  const single = available.length === 1;
 
   const scale = stats ? (stats.p99_ms > 0 ? stats.p99_ms : stats.max_ms) : 0;
 
@@ -121,45 +122,50 @@ export default function RunResults({
         }}
       >
         <BarChartIcon color="primary" fontSize="small" />
-        <Typography variant="subtitle1" fontWeight={700} sx={{ mr: "auto" }}>
-          Turnaround results
+        <Typography variant="subtitle1" fontWeight={700} sx={{ flexGrow: 1 }}>
+          {single ? `${protocolLabel(active)} turnaround results` : "Turnaround results"}
         </Typography>
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          value={active}
-          onChange={(_event, value: Protocol | null) => {
-            if (value) setSelected(value);
-          }}
-          aria-label="Turnaround protocol"
-          sx={{
-            bgcolor: "background.paper",
-            borderRadius: 2,
-            boxShadow: 1,
-            "& .MuiToggleButton-root": {
-              px: 2.5,
-              py: 0.75,
-              border: 0,
-              borderRadius: 1.5,
-              fontWeight: 700,
-              fontSize: 14,
-              textTransform: "none",
-              color: "text.secondary",
-              "&.Mui-selected": {
-                color: "#fff",
-                background: "linear-gradient(135deg, #2563eb, #7c3aed)",
-                "&:hover": { background: "linear-gradient(135deg, #1d4ed8, #6d28d9)" },
+        {!single && (
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={active}
+            onChange={(_event, value: Protocol | null) => {
+              if (value) setSelected(value);
+            }}
+            aria-label="Turnaround protocol"
+            sx={{
+              bgcolor: "background.paper",
+              borderRadius: 2,
+              boxShadow: 1,
+              "& .MuiToggleButton-root": {
+                px: 2.5,
+                py: 0.75,
+                border: 0,
+                borderRadius: 1.5,
+                fontWeight: 700,
+                fontSize: 14,
+                textTransform: "none",
+                color: "text.secondary",
+                "&.Mui-selected": {
+                  color: "#fff",
+                  background: "linear-gradient(135deg, #2563eb, #7c3aed)",
+                  "&:hover": { background: "linear-gradient(135deg, #1d4ed8, #6d28d9)" },
+                },
               },
-            },
-          }}
-        >
-          <ToggleButton value="FIX">
-            FIX{fixStats ? ` · ${formatNum(fixStats.messages)}` : ""}
-          </ToggleButton>
-          <ToggleButton value="BIN">
-            Binary{binStats ? ` · ${formatNum(binStats.messages)}` : ""}
-          </ToggleButton>
-        </ToggleButtonGroup>
+            }}
+          >
+            {available.map((p) => (
+              <ToggleButton key={p} value={p}>
+                {p === "FIX" ? "FIX" : "Binary"}
+                {statsByProtocol[p] ? ` · ${formatNum(statsByProtocol[p]!.messages)}` : ""}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        )}
+        {single && stats && (
+          <Chip size="small" label={`${formatNum(stats.messages)} messages`} />
+        )}
       </Box>
 
       <Box sx={{ p: 3 }}>

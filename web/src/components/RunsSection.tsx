@@ -156,6 +156,25 @@ function RunDetailView({
   const currentState = status?.state ?? run.state;
   const duration = durationMeta(run);
   const shards = status?.shards ?? detail.shards;
+  const protocols: Array<"FIX" | "BIN"> = [];
+  if (run.fix_workers > 0) protocols.push("FIX");
+  if (run.bin_workers > 0) protocols.push("BIN");
+  if (protocols.length === 0) {
+    switch ((run.protocol ?? "").toLowerCase()) {
+      case "fix":
+        protocols.push("FIX");
+        break;
+      case "bin":
+        protocols.push("BIN");
+        break;
+      case "mixed":
+        protocols.push("FIX", "BIN");
+        break;
+    }
+  }
+  if (statsByProtocol.FIX && !protocols.includes("FIX")) protocols.push("FIX");
+  if (statsByProtocol.BIN && !protocols.includes("BIN")) protocols.push("BIN");
+  if (protocols.length === 0) protocols.push("FIX");
 
   return (
     <Paper elevation={2} sx={{ p: 3, borderRadius: 3 }}>
@@ -164,11 +183,6 @@ function RunDetailView({
           <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" useFlexGap>
             <Typography variant="h5">{run.name}</Typography>
             <StateChip state={currentState} />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={protocolLabel(run.protocol ?? "fix")}
-            />
           </Stack>
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
             {run.id}
@@ -312,7 +326,7 @@ function RunDetailView({
 
       <Divider sx={{ my: 2 }} />
 
-      <RunResults statsByProtocol={statsByProtocol} />
+      <RunResults statsByProtocol={statsByProtocol} protocols={protocols} />
     </Paper>
   );
 }
