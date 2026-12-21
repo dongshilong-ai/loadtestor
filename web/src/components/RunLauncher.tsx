@@ -881,7 +881,20 @@ export default function RunLauncher({
                 {missingFilterMessage && (
                   <Alert severity="warning">{missingFilterMessage}</Alert>
                 )}
+              </Stack>
+            </Box>
 
+            <Divider />
+
+            {/* Volume & Rate */}
+            <Box>
+              <Typography variant="h6" fontWeight={700}>
+                Volume &amp; Rate
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Total message volume and per-protocol worker/rate settings.
+              </Typography>
+              <Stack spacing={2}>
                 <Box>
                   <TextField
                     label="Target message volume"
