@@ -2,7 +2,6 @@ package coordinator
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 
 	"example.com/loadtest/internal/model"
@@ -11,41 +10,41 @@ import (
 const (
 	defaultNamespace  = "loadtest"
 	defaultCaptureDir = "/captures"
-	// workerSpecPlaceholder is the in-pod path a future ConfigMap builder will
-	// mount the shards JSON at.
-	workerSpecPlaceholder = "/config/shards.json"
-	maxJobNameLength      = 63
+	maxJobNameLength  = 63
 )
 
 // Options configures how worker Jobs are built. It is a plain value type so it
 // can be embedded in the Coordinator and overridden per run.
 type Options struct {
-	Namespace    string // default "loadtest"
-	WorkerImage  string // required for Start
-	CaptureImage string // tcpdump sidecar image
-	PVCName      string
-	CaptureDir   string // default "/captures"
-	BackoffLimit int32  // default 0
+	Namespace              string // default "loadtest"
+	WorkerImage            string // required for Start
+	CaptureImage           string // tcpdump sidecar image
+	PVCName                string
+	CaptureDir             string // default "/captures"
+	APIBaseURL             string // required: worker claim API base URL
+	CaptureScriptConfigMap string // optional: ConfigMap with capture.sh
+	BackoffLimit           int32  // default 0
 }
 
 // WorkerJobSpec is the cluster-independent description of a worker Job. A
-// client-go backed JobOrchestrator (deferred) translates it into a real
-// batchv1.Job.
+// client-go backed JobOrchestrator translates it into a real batchv1.Job.
+// Traffic settings (endpoints, seed, plan) are NOT part of the Job: the worker
+// claims a work slice (which carries them) and leases a user for its endpoint.
 type WorkerJobSpec struct {
-	Name         string
-	Namespace    string
-	Parallelism  int32
-	Completions  int32
-	WorkerImage  string
-	CaptureImage string
-	PVCName      string
-	CaptureDir   string
-	Shards       []model.Shard
-	Endpoints    []string
-	RunID        string
-	Seed         int64
-	BackoffLimit int32
-	Env          map[string]string
+	Name                   string
+	Namespace              string
+	Parallelism            int32
+	Completions            int32
+	WorkerImage            string
+	CaptureImage           string
+	PVCName                string
+	CaptureDir             string
+	Shards                 []model.Shard
+	RunID                  string
+	APIBaseURL             string
+	CaptureScriptConfigMap string
+	BackoffLimit           int32
+	Env                    map[string]string
 }
 
 // withDefaults fills in zero-value options with their defaults. BackoffLimit
@@ -73,33 +72,35 @@ func BuildWorkerJobSpec(run model.Run, shards []model.Shard, o Options) (WorkerJ
 	if o.PVCName == "" {
 		return WorkerJobSpec{}, errors.New("pvc name is required")
 	}
+	if o.APIBaseURL == "" {
+		return WorkerJobSpec{}, errors.New("api base url is required")
+	}
 
 	o = o.withDefaults()
 
 	shardsCopy := append([]model.Shard(nil), shards...)
-	endpointsCopy := append([]string(nil), run.Endpoints...)
 	parallelism := int32(len(shards))
 
 	spec := WorkerJobSpec{
-		Name:         JobName(run.ID),
-		Namespace:    o.Namespace,
-		Parallelism:  parallelism,
-		Completions:  parallelism,
-		WorkerImage:  o.WorkerImage,
-		CaptureImage: o.CaptureImage,
-		PVCName:      o.PVCName,
-		CaptureDir:   o.CaptureDir,
-		Shards:       shardsCopy,
-		Endpoints:    endpointsCopy,
-		RunID:        run.ID,
-		Seed:         run.Seed,
-		BackoffLimit: o.BackoffLimit,
+		Name:                   JobName(run.ID),
+		Namespace:              o.Namespace,
+		Parallelism:            parallelism,
+		Completions:            parallelism,
+		WorkerImage:            o.WorkerImage,
+		CaptureImage:           o.CaptureImage,
+		PVCName:                o.PVCName,
+		CaptureDir:             o.CaptureDir,
+		Shards:                 shardsCopy,
+		RunID:                  run.ID,
+		APIBaseURL:             o.APIBaseURL,
+		CaptureScriptConfigMap: o.CaptureScriptConfigMap,
+		BackoffLimit:           o.BackoffLimit,
 		Env: map[string]string{
-			"RUN_ID":      run.ID,
-			"SEED":        strconv.FormatInt(run.Seed, 10),
-			"CAPTURE_DIR": o.CaptureDir,
-			"ENDPOINTS":   strings.Join(endpointsCopy, ","),
-			"WORKER_SPEC": workerSpecPlaceholder,
+			"RUN_ID":                run.ID,
+			"API_BASE_URL":          o.APIBaseURL,
+			"CAPTURE_DIR":           o.CaptureDir,
+			"CAPTURE_ENDPOINT_FILE": "/run/loadtest/endpoint",
+			"CAPTURE_READY_FILE":    "/run/loadtest/capture-ready",
 		},
 	}
 	return spec, nil

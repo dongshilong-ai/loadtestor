@@ -80,11 +80,13 @@ func main() {
 	coord := &coordinator.Coordinator{
 		Ork: newOrchestrator(),
 		Options: coordinator.Options{
-			Namespace:    envOr("POD_NAMESPACE", "loadtest"),
-			WorkerImage:  workerImage,
-			CaptureImage: envOr("CAPTURE_IMAGE", "loadtest/capture:dev"),
-			PVCName:      envOr("PVC_NAME", "loadtest-captures"),
-			CaptureDir:   cfg.CaptureDir,
+			Namespace:              envOr("POD_NAMESPACE", "loadtest"),
+			WorkerImage:            workerImage,
+			CaptureImage:           envOr("CAPTURE_IMAGE", "loadtest/capture:dev"),
+			PVCName:                envOr("PVC_NAME", "loadtest-captures"),
+			CaptureDir:             cfg.CaptureDir,
+			APIBaseURL:             envOr("API_BASE_URL", "http://loadtest-api"),
+			CaptureScriptConfigMap: envOr("CAPTURE_SCRIPT_CONFIGMAP", ""),
 		},
 	}
 

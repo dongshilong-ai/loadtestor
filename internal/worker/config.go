@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -34,7 +35,39 @@ func LoadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("worker: parse config %s: %w", path, err)
 	}
+	return normalizeConfig(cfg, "config "+path)
+}
 
+// LoadConfigFromEnv builds a worker config from environment variables. This is
+// how Jobs rendered by the orchestrator are configured: no traffic settings
+// (endpoints/seed) are passed — those come from the claimed work slice.
+func LoadConfigFromEnv() (Config, error) {
+	cfg := Config{
+		APIBaseURL:   os.Getenv("API_BASE_URL"),
+		RunID:        os.Getenv("RUN_ID"),
+		WorkerID:     os.Getenv("WORKER_ID"),
+		PasswordFile: os.Getenv("WORKER_PASSWORD_FILE"),
+		Mode:         os.Getenv("WORKER_MODE"),
+	}
+	if v := strings.TrimSpace(os.Getenv("POLL_INTERVAL_SECONDS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.PollIntervalSeconds = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("REQUEST_TIMEOUT_SECONDS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.RequestTimeoutSeconds = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("SIMULATE_MAX_MESSAGES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			cfg.SimulateMaxMessages = n
+		}
+	}
+	return normalizeConfig(cfg, "environment")
+}
+
+func normalizeConfig(cfg Config, source string) (Config, error) {
 	cfg.APIBaseURL = strings.TrimSpace(cfg.APIBaseURL)
 	cfg.RunID = strings.TrimSpace(cfg.RunID)
 	cfg.WorkerID = strings.TrimSpace(cfg.WorkerID)
@@ -42,10 +75,10 @@ func LoadConfig(path string) (Config, error) {
 	cfg.Mode = strings.TrimSpace(cfg.Mode)
 
 	if cfg.APIBaseURL == "" {
-		return Config{}, fmt.Errorf("worker: config %s: apiBaseUrl is required", path)
+		return Config{}, fmt.Errorf("worker: %s: apiBaseUrl is required", source)
 	}
 	if cfg.RunID == "" {
-		return Config{}, fmt.Errorf("worker: config %s: runId is required", path)
+		return Config{}, fmt.Errorf("worker: %s: runId is required", source)
 	}
 	if cfg.WorkerID == "" {
 		cfg.WorkerID = os.Getenv("POD_NAME")

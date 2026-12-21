@@ -143,3 +143,41 @@ func TestLoadPasswordMissingFile(t *testing.T) {
 		t.Error("LoadPassword = nil error, want error")
 	}
 }
+
+func TestLoadConfigFromEnv(t *testing.T) {
+	t.Setenv("API_BASE_URL", "http://api.example")
+	t.Setenv("RUN_ID", "run-1")
+	t.Setenv("WORKER_ID", "")
+	t.Setenv("POD_NAME", "pod-1")
+	t.Setenv("HOSTNAME", "host-1")
+	t.Setenv("WORKER_MODE", "simulate")
+	t.Setenv("POLL_INTERVAL_SECONDS", "5")
+	t.Setenv("REQUEST_TIMEOUT_SECONDS", "7")
+	t.Setenv("SIMULATE_MAX_MESSAGES", "50")
+	t.Setenv("WORKER_PASSWORD_FILE", "")
+
+	got, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatalf("LoadConfigFromEnv error: %v", err)
+	}
+	want := Config{
+		APIBaseURL:            "http://api.example",
+		RunID:                 "run-1",
+		WorkerID:              "pod-1",
+		Mode:                  "simulate",
+		PollIntervalSeconds:   5,
+		SimulateMaxMessages:   50,
+		RequestTimeoutSeconds: 7,
+	}
+	if got != want {
+		t.Errorf("Config = %#v, want %#v", got, want)
+	}
+}
+
+func TestLoadConfigFromEnvRequiresAPIAndRun(t *testing.T) {
+	t.Setenv("API_BASE_URL", "")
+	t.Setenv("RUN_ID", "")
+	if _, err := LoadConfigFromEnv(); err == nil {
+		t.Fatal("expected error for missing API_BASE_URL/RUN_ID")
+	}
+}

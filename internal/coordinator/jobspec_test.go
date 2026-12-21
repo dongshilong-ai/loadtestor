@@ -28,6 +28,7 @@ func sampleOptions() Options {
 		CaptureImage: "registry/capture:latest",
 		PVCName:      "capture-pvc",
 		CaptureDir:   "/captures",
+		APIBaseURL:   "http://loadtest-api:8080",
 	}
 }
 
@@ -72,8 +73,8 @@ func TestBuildWorkerJobSpec(t *testing.T) {
 	if spec.RunID != run.ID {
 		t.Errorf("run id = %q, want %q", spec.RunID, run.ID)
 	}
-	if spec.Seed != run.Seed {
-		t.Errorf("seed = %d, want %d", spec.Seed, run.Seed)
+	if spec.APIBaseURL != "http://loadtest-api:8080" {
+		t.Errorf("api base url = %q", spec.APIBaseURL)
 	}
 	if spec.BackoffLimit != 0 {
 		t.Errorf("backoff limit = %d, want 0", spec.BackoffLimit)
@@ -82,24 +83,26 @@ func TestBuildWorkerJobSpec(t *testing.T) {
 	if !reflect.DeepEqual(spec.Shards, shards) {
 		t.Errorf("shards not copied: %+v", spec.Shards)
 	}
-	if !reflect.DeepEqual(spec.Endpoints, run.Endpoints) {
-		t.Errorf("endpoints = %+v, want %+v", spec.Endpoints, run.Endpoints)
-	}
 
 	if spec.Env["RUN_ID"] != run.ID {
 		t.Errorf("RUN_ID = %q", spec.Env["RUN_ID"])
 	}
-	if spec.Env["SEED"] != "42" {
-		t.Errorf("SEED = %q", spec.Env["SEED"])
+	if spec.Env["API_BASE_URL"] != "http://loadtest-api:8080" {
+		t.Errorf("API_BASE_URL = %q", spec.Env["API_BASE_URL"])
 	}
 	if spec.Env["CAPTURE_DIR"] != "/captures" {
 		t.Errorf("CAPTURE_DIR = %q", spec.Env["CAPTURE_DIR"])
 	}
-	if spec.Env["ENDPOINTS"] != "10.0.0.1:9000,10.0.0.2:9000" {
-		t.Errorf("ENDPOINTS = %q", spec.Env["ENDPOINTS"])
+	if spec.Env["CAPTURE_ENDPOINT_FILE"] != "/run/loadtest/endpoint" {
+		t.Errorf("CAPTURE_ENDPOINT_FILE = %q", spec.Env["CAPTURE_ENDPOINT_FILE"])
 	}
-	if spec.Env["WORKER_SPEC"] != "/config/shards.json" {
-		t.Errorf("WORKER_SPEC = %q", spec.Env["WORKER_SPEC"])
+	if spec.Env["CAPTURE_READY_FILE"] != "/run/loadtest/capture-ready" {
+		t.Errorf("CAPTURE_READY_FILE = %q", spec.Env["CAPTURE_READY_FILE"])
+	}
+	for _, banned := range []string{"ENDPOINTS", "SEED", "WORKER_SPEC"} {
+		if _, ok := spec.Env[banned]; ok {
+			t.Errorf("%s must not be injected into the worker job", banned)
+		}
 	}
 }
 
@@ -113,12 +116,8 @@ func TestBuildWorkerJobSpecCopiesSlices(t *testing.T) {
 	}
 
 	shards[0].Count = 999
-	run.Endpoints[0] = "mutated"
 	if spec.Shards[0].Count == 999 {
 		t.Error("shards slice aliased input")
-	}
-	if spec.Endpoints[0] == "mutated" {
-		t.Error("endpoints slice aliased input")
 	}
 }
 
@@ -126,6 +125,7 @@ func TestBuildWorkerJobSpecDefaults(t *testing.T) {
 	o := Options{
 		WorkerImage: "registry/worker:latest",
 		PVCName:     "capture-pvc",
+		APIBaseURL:  "http://loadtest-api:8080",
 	}
 	spec, err := BuildWorkerJobSpec(sampleRun(), sampleShards(), o)
 	if err != nil {
@@ -172,6 +172,12 @@ func TestBuildWorkerJobSpecErrors(t *testing.T) {
 	o.PVCName = ""
 	if _, err := BuildWorkerJobSpec(sampleRun(), sampleShards(), o); err == nil {
 		t.Error("expected error for empty pvc")
+	}
+
+	o = sampleOptions()
+	o.APIBaseURL = ""
+	if _, err := BuildWorkerJobSpec(sampleRun(), sampleShards(), o); err == nil {
+		t.Error("expected error for empty api base url")
 	}
 }
 

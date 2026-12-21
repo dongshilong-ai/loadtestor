@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -19,9 +18,10 @@ import (
 const (
 	shardsConfigMapSuffix = "-shards"
 	shardsDataKey         = "shards.json"
-	shardsMountPath       = "/config"
 	captureVolumeName     = "captures"
-	shardsVolumeName      = "shards"
+	runtimeVolumeName     = "runtime"
+	captureScriptVolume   = "capture-script"
+	runtimeMountPath      = "/run/loadtest"
 	jobTTLSeconds         = int32(600)
 )
 
@@ -123,6 +123,45 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 		"run-id": sanitizeLabelValue(spec.RunID),
 	}
 
+	captureCommand := []string{"/capture.sh"}
+	captureMounts := []corev1.VolumeMount{
+		{Name: captureVolumeName, MountPath: spec.CaptureDir},
+		{Name: runtimeVolumeName, MountPath: runtimeMountPath},
+	}
+	volumes := []corev1.Volume{
+		{
+			Name: captureVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+					ClaimName: spec.PVCName,
+				},
+			},
+		},
+		{
+			Name: runtimeVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{},
+			},
+		},
+	}
+	if spec.CaptureScriptConfigMap != "" {
+		captureCommand = []string{"/scripts/capture.sh"}
+		captureMounts = append(captureMounts, corev1.VolumeMount{
+			Name:      captureScriptVolume,
+			MountPath: "/scripts",
+			ReadOnly:  true,
+		})
+		volumes = append(volumes, corev1.Volume{
+			Name: captureScriptVolume,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: spec.CaptureScriptConfigMap},
+					DefaultMode:          ptr.To(int32(0o555)),
+				},
+			},
+		})
+	}
+
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      spec.Name,
@@ -141,12 +180,18 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 					RestartPolicy: corev1.RestartPolicyNever,
 					Containers: []corev1.Container{
 						{
-							Name:  "worker",
-							Image: spec.WorkerImage,
-							Env:   workerEnv(spec.Env),
+							Name:    "worker",
+							Image:   spec.WorkerImage,
+							Command: []string{"/worker"},
+							Env: append(workerEnv(spec.Env), corev1.EnvVar{
+								Name: "POD_NAME",
+								ValueFrom: &corev1.EnvVarSource{
+									FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
+								},
+							}),
 							VolumeMounts: []corev1.VolumeMount{
 								{Name: captureVolumeName, MountPath: spec.CaptureDir},
-								{Name: shardsVolumeName, MountPath: shardsMountPath},
+								{Name: runtimeVolumeName, MountPath: runtimeMountPath},
 							},
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
@@ -162,20 +207,19 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 						{
 							Name:    "capture",
 							Image:   spec.CaptureImage,
-							Command: []string{"/capture.sh"},
+							Command: captureCommand,
 							Env: []corev1.EnvVar{
-								{Name: "ENDPOINTS", Value: strings.Join(spec.Endpoints, ",")},
 								{Name: "CAPTURE_DIR", Value: spec.CaptureDir},
 								{Name: "ROTATE_MB", Value: "100"},
+								{Name: "CAPTURE_ENDPOINT_FILE", Value: runtimeMountPath + "/endpoint"},
+								{Name: "CAPTURE_READY_FILE", Value: runtimeMountPath + "/capture-ready"},
 							},
 							SecurityContext: &corev1.SecurityContext{
 								Capabilities: &corev1.Capabilities{
 									Add: []corev1.Capability{"NET_RAW"},
 								},
 							},
-							VolumeMounts: []corev1.VolumeMount{
-								{Name: captureVolumeName, MountPath: spec.CaptureDir},
-							},
+							VolumeMounts: captureMounts,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
 									corev1.ResourceCPU:    resource.MustParse("100m"),
@@ -188,26 +232,7 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 							},
 						},
 					},
-					Volumes: []corev1.Volume{
-						{
-							Name: captureVolumeName,
-							VolumeSource: corev1.VolumeSource{
-								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-									ClaimName: spec.PVCName,
-								},
-							},
-						},
-						{
-							Name: shardsVolumeName,
-							VolumeSource: corev1.VolumeSource{
-								ConfigMap: &corev1.ConfigMapVolumeSource{
-									LocalObjectReference: corev1.LocalObjectReference{
-										Name: spec.Name + shardsConfigMapSuffix,
-									},
-								},
-							},
-						},
-					},
+					Volumes: volumes,
 				},
 			},
 		},

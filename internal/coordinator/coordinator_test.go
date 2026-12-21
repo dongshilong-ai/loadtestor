@@ -55,6 +55,7 @@ func validOptions() Options {
 		WorkerImage:  "registry/worker:latest",
 		CaptureImage: "registry/capture:latest",
 		PVCName:      "capture-pvc",
+		APIBaseURL:   "http://loadtest-api:8080",
 	}
 }
 
@@ -118,6 +119,7 @@ func TestStartPropagatesOptions(t *testing.T) {
 		CaptureImage: "img/capture:v2",
 		PVCName:      "custom-pvc",
 		CaptureDir:   "/data",
+		APIBaseURL:   "http://api.custom:8080",
 		BackoffLimit: 3,
 	}
 	c := &Coordinator{Ork: mock, Options: opts}

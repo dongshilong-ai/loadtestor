@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
-	"strings"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -32,15 +31,14 @@ func testWorkerSpec() WorkerJobSpec {
 			{RunID: "abc", ID: 0, StartIndex: 0, Count: 5, Rate: 1.5, Seed: 9},
 			{RunID: "abc", ID: 1, StartIndex: 5, Count: 5, Rate: 1.5, Seed: 10},
 		},
-		Endpoints:    []string{"10.0.0.1:9000", "10.0.0.2:9000"},
 		RunID:        "abc",
-		Seed:         9,
+		APIBaseURL:   "http://loadtest-api:8080",
 		BackoffLimit: 3,
 		Env: map[string]string{
-			"RUN_ID": "abc",
-			"SEED":   "9",
-			"ZED":    "last",
-			"ALPHA":  "first",
+			"RUN_ID":       "abc",
+			"API_BASE_URL": "http://loadtest-api:8080",
+			"ZED":          "last",
+			"ALPHA":        "first",
 		},
 	}
 }
@@ -142,6 +140,9 @@ func TestBuildJob(t *testing.T) {
 	if worker.Image != spec.WorkerImage {
 		t.Errorf("worker image = %q, want %q", worker.Image, spec.WorkerImage)
 	}
+	if len(worker.Command) != 1 || worker.Command[0] != "/worker" {
+		t.Errorf("worker command = %v, want [/worker]", worker.Command)
+	}
 	for name, want := range spec.Env {
 		if got := findEnv(t, worker.Env, name).Value; got != want {
 			t.Errorf("worker env %s = %q, want %q", name, got, want)
@@ -158,7 +159,7 @@ func TestBuildJob(t *testing.T) {
 
 	var envNames []string
 	for _, e := range worker.Env {
-		if e.Name == "JOB_COMPLETION_INDEX" {
+		if e.Name == "JOB_COMPLETION_INDEX" || e.Name == "POD_NAME" {
 			continue
 		}
 		envNames = append(envNames, e.Name)
@@ -170,8 +171,8 @@ func TestBuildJob(t *testing.T) {
 	if got := findMount(t, worker.VolumeMounts, "captures"); got.MountPath != spec.CaptureDir {
 		t.Errorf("worker captures mount = %q, want %q", got.MountPath, spec.CaptureDir)
 	}
-	if got := findMount(t, worker.VolumeMounts, "shards"); got.MountPath != "/config" {
-		t.Errorf("worker shards mount = %q, want /config", got.MountPath)
+	if got := findMount(t, worker.VolumeMounts, "runtime"); got.MountPath != "/run/loadtest" {
+		t.Errorf("worker runtime mount = %q, want /run/loadtest", got.MountPath)
 	}
 
 	capture := findContainer(t, pod.Spec.Containers, "capture")
@@ -181,14 +182,24 @@ func TestBuildJob(t *testing.T) {
 	if len(capture.Command) != 1 || capture.Command[0] != "/capture.sh" {
 		t.Errorf("capture command = %v, want [/capture.sh]", capture.Command)
 	}
-	if got := findEnv(t, capture.Env, "ENDPOINTS").Value; got != strings.Join(spec.Endpoints, ",") {
-		t.Errorf("capture ENDPOINTS = %q, want %q", got, strings.Join(spec.Endpoints, ","))
-	}
 	if got := findEnv(t, capture.Env, "CAPTURE_DIR").Value; got != spec.CaptureDir {
 		t.Errorf("capture CAPTURE_DIR = %q, want %q", got, spec.CaptureDir)
 	}
 	if got := findEnv(t, capture.Env, "ROTATE_MB").Value; got != "100" {
 		t.Errorf("capture ROTATE_MB = %q, want 100", got)
+	}
+	if got := findEnv(t, capture.Env, "CAPTURE_ENDPOINT_FILE").Value; got != "/run/loadtest/endpoint" {
+		t.Errorf("capture CAPTURE_ENDPOINT_FILE = %q", got)
+	}
+	if got := findEnv(t, capture.Env, "CAPTURE_READY_FILE").Value; got != "/run/loadtest/capture-ready" {
+		t.Errorf("capture CAPTURE_READY_FILE = %q", got)
+	}
+	for _, banned := range []string{"ENDPOINTS"} {
+		for _, e := range capture.Env {
+			if e.Name == banned {
+				t.Errorf("capture must not receive %s", banned)
+			}
+		}
 	}
 	if capture.SecurityContext == nil || capture.SecurityContext.Capabilities == nil {
 		t.Fatalf("capture security context missing capabilities")
@@ -199,14 +210,17 @@ func TestBuildJob(t *testing.T) {
 	if got := findMount(t, capture.VolumeMounts, "captures"); got.MountPath != spec.CaptureDir {
 		t.Errorf("capture captures mount = %q, want %q", got.MountPath, spec.CaptureDir)
 	}
+	if got := findMount(t, capture.VolumeMounts, "runtime"); got.MountPath != "/run/loadtest" {
+		t.Errorf("capture runtime mount = %q, want /run/loadtest", got.MountPath)
+	}
 
 	pvc := findVolume(t, pod.Spec.Volumes, "captures")
 	if pvc.PersistentVolumeClaim == nil || pvc.PersistentVolumeClaim.ClaimName != spec.PVCName {
 		t.Errorf("captures volume claim = %#v, want %q", pvc.PersistentVolumeClaim, spec.PVCName)
 	}
-	cm := findVolume(t, pod.Spec.Volumes, "shards")
-	if cm.ConfigMap == nil || cm.ConfigMap.Name != spec.Name+"-shards" {
-		t.Errorf("shards volume configmap = %#v, want %q", cm.ConfigMap, spec.Name+"-shards")
+	runtimeVol := findVolume(t, pod.Spec.Volumes, "runtime")
+	if runtimeVol.EmptyDir == nil {
+		t.Errorf("runtime volume = %#v, want emptyDir", runtimeVol.VolumeSource)
 	}
 }
 
@@ -451,5 +465,24 @@ func TestBuildJobUsesRequestedImages(t *testing.T) {
 	}
 	if got := findContainer(t, containers, "capture").Image; got != spec.CaptureImage {
 		t.Errorf("capture image = %q, want %q", got, spec.CaptureImage)
+	}
+}
+
+func TestBuildJobMountsCaptureScriptConfigMap(t *testing.T) {
+	spec := testWorkerSpec()
+	spec.CaptureScriptConfigMap = "my-capture-script"
+	k := NewK8sOrchestrator(fake.NewClientset())
+
+	job := k.buildJob(spec)
+	capture := findContainer(t, job.Spec.Template.Spec.Containers, "capture")
+	if len(capture.Command) != 1 || capture.Command[0] != "/scripts/capture.sh" {
+		t.Errorf("capture command = %v, want [/scripts/capture.sh]", capture.Command)
+	}
+	if got := findMount(t, capture.VolumeMounts, "capture-script"); got.MountPath != "/scripts" || !got.ReadOnly {
+		t.Errorf("capture-script mount = %#v, want /scripts readOnly", got)
+	}
+	vol := findVolume(t, job.Spec.Template.Spec.Volumes, "capture-script")
+	if vol.ConfigMap == nil || vol.ConfigMap.Name != "my-capture-script" {
+		t.Errorf("capture-script volume = %#v, want configmap my-capture-script", vol.VolumeSource)
 	}
 }

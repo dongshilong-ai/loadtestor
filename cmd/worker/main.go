@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"example.com/loadtest/internal/worker"
@@ -13,17 +14,33 @@ import (
 
 func main() {
 	if path := os.Getenv("WORKER_CONFIG"); path != "" {
-		os.Exit(runClaimWorker(path))
+		os.Exit(runClaimWorkerFromFile(path))
+	}
+	if strings.TrimSpace(os.Getenv("API_BASE_URL")) != "" || strings.TrimSpace(os.Getenv("RUN_ID")) != "" {
+		os.Exit(runClaimWorkerFromEnv())
 	}
 	os.Exit(runLegacyShard())
 }
 
-func runClaimWorker(path string) int {
+func runClaimWorkerFromFile(path string) int {
 	cfg, err := worker.LoadConfig(path)
 	if err != nil {
 		log.Printf("load worker config: %v", err)
 		return 2
 	}
+	return runClaimWorker(cfg)
+}
+
+func runClaimWorkerFromEnv() int {
+	cfg, err := worker.LoadConfigFromEnv()
+	if err != nil {
+		log.Printf("load worker config: %v", err)
+		return 2
+	}
+	return runClaimWorker(cfg)
+}
+
+func runClaimWorker(cfg worker.Config) int {
 	password, err := worker.LoadPassword(cfg.PasswordFile)
 	if err != nil {
 		log.Printf("load worker password: %v", err)
@@ -66,7 +83,7 @@ func runClaimWorker(path string) int {
 func runLegacyShard() int {
 	raw := os.Getenv("WORKER_SPEC")
 	if raw == "" {
-		log.Printf("usage: WORKER_CONFIG=<worker config json> worker | WORKER_SPEC=<shard json or shards file> worker")
+		log.Printf("usage: WORKER_CONFIG=<worker config json> worker | API_BASE_URL=.. RUN_ID=.. worker | WORKER_SPEC=<shard json or shards file> worker")
 		return 2
 	}
 
