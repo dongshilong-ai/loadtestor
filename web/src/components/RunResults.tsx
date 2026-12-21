@@ -89,9 +89,11 @@ function PercentileRow({
 export default function RunResults({
   statsByProtocol,
   protocols,
+  countsByProtocol,
 }: {
   statsByProtocol: Record<string, RunStats | null>;
   protocols: Protocol[];
+  countsByProtocol: Record<Protocol, number>;
 }) {
   const available: Protocol[] = protocols.length > 0 ? protocols : ["FIX", "BIN"];
   const [selected, setSelected] = useState<Protocol | null>(null);
@@ -99,6 +101,7 @@ export default function RunResults({
   const active: Protocol = selected && available.includes(selected) ? selected : fallback;
   const stats = statsByProtocol[active] ?? null;
   const single = available.length === 1;
+  const activeCount = stats?.messages ?? countsByProtocol[active];
 
   const scale = stats ? (stats.p99_ms > 0 ? stats.p99_ms : stats.max_ms) : 0;
 
@@ -155,16 +158,19 @@ export default function RunResults({
               },
             }}
           >
-            {available.map((p) => (
-              <ToggleButton key={p} value={p}>
-                {p === "FIX" ? "FIX" : "Binary"}
-                {statsByProtocol[p] ? ` · ${formatNum(statsByProtocol[p]!.messages)}` : ""}
-              </ToggleButton>
-            ))}
+            {available.map((p) => {
+              const count = statsByProtocol[p]?.messages ?? countsByProtocol[p];
+              return (
+                <ToggleButton key={p} value={p}>
+                  {p === "FIX" ? "FIX" : "Binary"}
+                  {count > 0 ? ` · ${formatNum(count)}` : ""}
+                </ToggleButton>
+              );
+            })}
           </ToggleButtonGroup>
         )}
-        {single && stats && (
-          <Chip size="small" label={`${formatNum(stats.messages)} messages`} />
+        {single && activeCount > 0 && (
+          <Chip size="small" label={`${formatNum(activeCount)} messages`} />
         )}
       </Box>
 

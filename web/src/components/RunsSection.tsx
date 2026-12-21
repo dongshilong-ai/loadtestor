@@ -39,6 +39,14 @@ const POLL_MS = 2000;
 const POLL_STATES = new Set(["RUNNING", "PARSING"]);
 const STOPPABLE_STATES = new Set(["PENDING", "RUNNING", "PARSING"]);
 
+function shardProtocolKey(protocol?: string | null): "FIX" | "BIN" | null {
+  if (!protocol) return null;
+  const value = protocol.toLowerCase();
+  if (value === "fix") return "FIX";
+  if (value === "bin" || value === "lme") return "BIN";
+  return null;
+}
+
 function durationMeta(run: Run): { value: string; caption: string } {
   if (run.finished_at && run.started_at) {
     const start = new Date(run.started_at).getTime();
@@ -172,9 +180,21 @@ function RunDetailView({
         break;
     }
   }
-  if (statsByProtocol.FIX && !protocols.includes("FIX")) protocols.push("FIX");
-  if (statsByProtocol.BIN && !protocols.includes("BIN")) protocols.push("BIN");
+  for (const shard of shards) {
+    const key = shardProtocolKey(shard.protocol);
+    if (key && !protocols.includes(key)) protocols.push(key);
+  }
   if (protocols.length === 0) protocols.push("FIX");
+
+  const shardCounts: Record<"FIX" | "BIN", number> = { FIX: 0, BIN: 0 };
+  for (const shard of shards) {
+    const key = shardProtocolKey(shard.protocol);
+    if (key) shardCounts[key] += shard.count;
+  }
+  const countsByProtocol: Record<"FIX" | "BIN", number> = {
+    FIX: statsByProtocol.FIX?.messages ?? shardCounts.FIX,
+    BIN: statsByProtocol.BIN?.messages ?? shardCounts.BIN,
+  };
 
   return (
     <Paper elevation={2} sx={{ p: 3, borderRadius: 3 }}>
@@ -326,7 +346,11 @@ function RunDetailView({
 
       <Divider sx={{ my: 2 }} />
 
-      <RunResults statsByProtocol={statsByProtocol} protocols={protocols} />
+      <RunResults
+        statsByProtocol={statsByProtocol}
+        protocols={protocols}
+        countsByProtocol={countsByProtocol}
+      />
     </Paper>
   );
 }
