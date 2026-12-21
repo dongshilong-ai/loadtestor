@@ -80,11 +80,13 @@ func applyRef(r model.Rule, ctx Context) any {
 		}
 	}
 
-	prefix, _ := r.Params["fallback_prefix"].(string)
-	if prefix == "" {
+	// A fallback is configured by providing fallback_start. The prefix may be
+	// empty (e.g. numeric binary identifiers), so it is not used as the marker.
+	start, hasStart := toFloat(r.Params["fallback_start"])
+	if !hasStart {
 		return nil
 	}
-	start, _ := toFloat(r.Params["fallback_start"])
+	prefix, _ := r.Params["fallback_prefix"].(string)
 	step, _ := toFloat(r.Params["fallback_step"])
 	return prefix + strconv.FormatInt(int64(start+float64(ctx.Index)*step), 10)
 }

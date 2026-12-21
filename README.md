@@ -116,15 +116,17 @@ make web-build   # cd web && npm ci && npm run build
    (FIX/BIN), password, and optional FIX sender/target comp IDs. CSV columns:
    `name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled`. Use **Test** (or
    **Test all users**) to validate connectivity / login / logoff.
-2. **Templates** → *New template* (e.g. `35=D|11={ClOrdID}|55={Symbol}|38={Qty}`) and add rules
-   (`ClOrdID` = Increase, `Symbol` = Random from list, `Qty` = Random from range). For
-   cancel/amend, add an `OrigClOrdID` rule of type **Reference previous order**.
-3. **Plans** → create a weighted mix of templates. Use **Lifecycle preview** to see
+2. **Messages** → *New message* (seven defaults are seeded automatically on startup — see
+   below). Add rules for any placeholder (`ClOrdID` = Increase, `Symbol` = Random from list,
+   `Qty` = Random from range). For amend/cancel, use an `OrigClOrdID` rule of type
+   **Reference previous order**.
+3. **Message Mixes** → create a weighted mix of messages. Use **Lifecycle preview** to see
    New → Cancel/Amend references.
-4. **Runs** → *New run*: pick the plan, protocol (FIX/BIN), **target messages** (accepts
-   `300M`, `1.5m`, `250k`), worker count, rate per worker, and endpoints. Launch.
-5. **Runs → View** shows start/end, duration, messages, shards, events, and **FIX/BIN**
-   turnaround stats; the plan page lists its runs.
+4. **Executions** → *New execution*: pick the message mix, protocol (FIX/Binary), **target
+   messages** (accepts `300M`, `1.5m`, `250k`), worker count, rate per worker, and endpoints.
+   Launch.
+5. **Executions → View** shows start/end, duration, messages, shards, events, and **FIX/Binary**
+   turnaround stats; the message-mix page lists its executions.
 
 ### 4. Run a worker locally
 
@@ -206,6 +208,26 @@ See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all v
 | `CAPTURE_IMAGE` | — | tcpdump sidecar image |
 | `PVC_NAME` | — | Shared capture/Parquet PVC |
 | `CAPTURE_DIR` | `/captures` | Mount path for captures |
+| `SEED_DEFAULTS` | `true` | Install the built-in default messages on startup (set `false` to disable) |
+
+---
+
+## Default messages
+
+On startup the API **idempotently seeds seven messages** with a complete set of default rules
+(so every placeholder renders). Existing/edited messages are never overwritten.
+
+| Message | Protocol | Notes |
+|---|---|---|
+| FIX New Order Single | FIX | `ClOrdID` sequence, weighted symbols, side/qty/price/ordtype |
+| FIX Order Cancel/Replace (Amend) | FIX | `OrigClOrdID` references a prior New Order's `ClOrdID` |
+| FIX Order Cancel Request | FIX | `OrigClOrdID` reference |
+| Binary New Order | Binary (LME) | hex-safe numeric IDs, symbols/side/qty/price ticks |
+| Binary Amend | Binary | `OrigClOrdID` reference (previous) |
+| Binary Cancel | Binary | `OrigClOrdID` reference (previous) |
+| Binary Mass Quote | Binary | quote id, symbol, bid/ask px & size |
+
+Disable seeding with `SEED_DEFAULTS=false`.
 
 ---
 

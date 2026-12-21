@@ -78,6 +78,21 @@ func TestApplyRuleRefFallback(t *testing.T) {
 	}
 }
 
+func TestApplyRuleRefFallbackEmptyPrefix(t *testing.T) {
+	r := model.Rule{
+		Field: "OrigClOrdID",
+		Type:  "ref",
+		Params: map[string]any{
+			"fallback_prefix": "",
+			"fallback_start":  float64(1000000000),
+			"fallback_step":   float64(1),
+		},
+	}
+	if got := ApplyRule(r, Context{Index: 2}, nil); got != "1000000002" {
+		t.Fatalf("got %v, want 1000000002", got)
+	}
+}
+
 func TestMixResolverPrevious(t *testing.T) {
 	mix := refTestMix()
 	resolver := NewMixResolver(mix, nil, refTestRules(), nil, refTestSeed, refTestShard, 0)
