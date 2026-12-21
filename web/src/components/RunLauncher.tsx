@@ -843,6 +843,45 @@ export default function RunLauncher({
                   required
                   placeholder="friday-smoke"
                 />
+                <TextField
+                  select
+                  label="Message Mix"
+                  value={planId}
+                  onChange={(event) => setPlanId(event.target.value)}
+                  size="small"
+                  fullWidth
+                  required
+                  disabled={plans.length === 0}
+                >
+                  {plans.map((plan) => (
+                    <MenuItem key={plan.id} value={plan.id}>
+                      {plan.name}
+                    </MenuItem>
+                  ))}
+                  {plans.length === 0 && (
+                    <MenuItem value="" disabled>
+                      No message mixes
+                    </MenuItem>
+                  )}
+                </TextField>
+                <TextField
+                  select
+                  label="Protocol filter"
+                  value={protocol}
+                  onChange={(event) => setProtocol(event.target.value)}
+                  size="small"
+                  fullWidth
+                  helperText="Runs every protocol in the message mix unless filtered."
+                >
+                  <MenuItem value="mixed">Mixed (all)</MenuItem>
+                  <MenuItem value="fix">{protocolLabel("fix")} only</MenuItem>
+                  <MenuItem value="bin">{protocolLabel("bin")} only</MenuItem>
+                </TextField>
+
+                {missingFilterMessage && (
+                  <Alert severity="warning">{missingFilterMessage}</Alert>
+                )}
+
                 <Box>
                   <TextField
                     label="Target message volume"
@@ -983,52 +1022,15 @@ export default function RunLauncher({
 
             <Divider />
 
-            {/* Messages */}
+            {/* Estimation */}
             <Box>
               <Typography variant="h6" fontWeight={700}>
-                Messages
+                Estimation
               </Typography>
-              <Stack spacing={2} sx={{ mt: 2 }}>
-                <TextField
-                  select
-                  label="Message Mix"
-                  value={planId}
-                  onChange={(event) => setPlanId(event.target.value)}
-                  size="small"
-                  fullWidth
-                  required
-                  disabled={plans.length === 0}
-                >
-                  {plans.map((plan) => (
-                    <MenuItem key={plan.id} value={plan.id}>
-                      {plan.name}
-                    </MenuItem>
-                  ))}
-                  {plans.length === 0 && (
-                    <MenuItem value="" disabled>
-                      No message mixes
-                    </MenuItem>
-                  )}
-                </TextField>
-                <TextField
-                  select
-                  label="Protocol filter"
-                  value={protocol}
-                  onChange={(event) => setProtocol(event.target.value)}
-                  size="small"
-                  fullWidth
-                  helperText="Runs every protocol in the message mix unless filtered."
-                >
-                  <MenuItem value="mixed">Mixed (all)</MenuItem>
-                  <MenuItem value="fix">{protocolLabel("fix")} only</MenuItem>
-                  <MenuItem value="bin">{protocolLabel("bin")} only</MenuItem>
-                </TextField>
-
-                {missingFilterMessage && (
-                  <Alert severity="warning">{missingFilterMessage}</Alert>
-                )}
-
-                <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Message volume and estimated CPU, storage and bandwidth for this execution.
+              </Typography>
+              <Paper variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
                   <Box
                     sx={{
                       px: 2,
@@ -1084,18 +1086,9 @@ export default function RunLauncher({
                     )}
                   </Box>
                 </Paper>
-              </Stack>
-            </Box>
 
-            <Divider />
-
-            {/* Resource requirements */}
-            <Box>
-              <Typography variant="h6" fontWeight={700}>
+              <Typography variant="subtitle1" fontWeight={700} sx={{ mt: 3, mb: 1 }}>
                 Resource requirements
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Estimated CPU, storage and bandwidth for this execution.
               </Typography>
               {!resources.ready && (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
