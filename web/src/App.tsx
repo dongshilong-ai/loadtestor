@@ -52,6 +52,7 @@ export default function App() {
   const [runsRefreshKey, setRunsRefreshKey] = useState(0);
 
   const navigate = (next: Section) => {
+    setLauncher({ open: false, planId: "" });
     setSection(next);
     setMobileOpen(false);
   };
@@ -160,38 +161,41 @@ export default function App() {
 
       <Box component="main" sx={{ flexGrow: 1, minWidth: 0, p: { xs: 2, md: 4 } }}>
         <Toolbar />
-        {section === "templates" && (
-          <TemplatesSection
-            selectedTemplateId={selectedTemplateId}
-            onSelectTemplate={setSelectedTemplateId}
+        {launcher.open ? (
+          <RunLauncher
+            initialPlanId={launcher.planId}
+            onCancel={() => setLauncher({ open: false, planId: "" })}
+            onCreated={onRunCreated}
           />
+        ) : (
+          <>
+            {section === "templates" && (
+              <TemplatesSection
+                selectedTemplateId={selectedTemplateId}
+                onSelectTemplate={setSelectedTemplateId}
+              />
+            )}
+            {section === "plans" && (
+              <PlansSection
+                selectedPlanId={selectedPlanId}
+                onSelectPlan={setSelectedPlanId}
+                onOpenRun={openRun}
+                onLaunch={openLauncher}
+              />
+            )}
+            {section === "runs" && (
+              <RunsSection
+                selectedRunId={selectedRunId}
+                onSelectRun={setSelectedRunId}
+                onOpenPlan={openPlan}
+                onNewRun={() => openLauncher("")}
+                refreshKey={runsRefreshKey}
+              />
+            )}
+            {section === "settings" && <SettingsSection />}
+          </>
         )}
-        {section === "plans" && (
-          <PlansSection
-            selectedPlanId={selectedPlanId}
-            onSelectPlan={setSelectedPlanId}
-            onOpenRun={openRun}
-            onLaunch={openLauncher}
-          />
-        )}
-        {section === "runs" && (
-          <RunsSection
-            selectedRunId={selectedRunId}
-            onSelectRun={setSelectedRunId}
-            onOpenPlan={openPlan}
-            onNewRun={() => openLauncher("")}
-            refreshKey={runsRefreshKey}
-          />
-        )}
-        {section === "settings" && <SettingsSection />}
       </Box>
-
-      <RunLauncher
-        open={launcher.open}
-        initialPlanId={launcher.planId}
-        onClose={() => setLauncher({ open: false, planId: "" })}
-        onCreated={onRunCreated}
-      />
     </Box>
   );
 }

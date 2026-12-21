@@ -1,14 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import {
   Alert,
   Box,
   Button,
   Chip,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
+  IconButton,
   MenuItem,
   Paper,
   Stack,
@@ -86,14 +84,12 @@ function ProtocolEstimateCard({
 }
 
 export default function RunLauncher({
-  open,
   initialPlanId,
-  onClose,
+  onCancel,
   onCreated,
 }: {
-  open: boolean;
   initialPlanId: string;
-  onClose: () => void;
+  onCancel: () => void;
   onCreated: (runId: string) => void;
 }) {
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -109,7 +105,6 @@ export default function RunLauncher({
   const { notify, node } = useNotifier();
 
   useEffect(() => {
-    if (!open) return;
     setName("");
     setProtocol("");
     setTarget("1M");
@@ -135,7 +130,7 @@ export default function RunLauncher({
     return () => {
       cancelled = true;
     };
-  }, [open, initialPlanId, notify]);
+  }, [initialPlanId, notify]);
 
   const ratePerWorkerNum = Number(ratePerWorker);
   const rate =
@@ -152,7 +147,7 @@ export default function RunLauncher({
   const [estimateError, setEstimateError] = useState("");
 
   useEffect(() => {
-    if (!open || !planId || !(targetNum > 0) || !(workerNum > 0) || !(rate > 0)) {
+    if (!planId || !(targetNum > 0) || !(workerNum > 0) || !(rate > 0)) {
       setEstimate(null);
       setEstimateError("");
       setEstimateLoading(false);
@@ -193,7 +188,7 @@ export default function RunLauncher({
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [open, planId, targetNum, workerNum, rate, duration, seedNum, protocol]);
+  }, [planId, targetNum, workerNum, rate, duration, seedNum, protocol]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -241,11 +236,26 @@ export default function RunLauncher({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <Box component="form" onSubmit={submit}>
-        <DialogTitle>New execution</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+    <Box sx={{ width: "100%" }}>
+      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 3 }}>
+        <IconButton aria-label="Back" onClick={onCancel}>
+          <ArrowBackIcon />
+        </IconButton>
+        <Box>
+          <Typography variant="h5" fontWeight={700}>
+            New execution
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Configure the message mix, load and protocol, then launch.
+          </Typography>
+        </Box>
+      </Stack>
+      <Paper
+        elevation={2}
+        sx={{ maxWidth: 960, mx: "auto", p: { xs: 2, md: 4 }, borderRadius: 3 }}
+      >
+        <Box component="form" onSubmit={submit}>
+          <Stack spacing={2.5}>
             <TextField
               select
               label="Message Mix"
@@ -283,6 +293,7 @@ export default function RunLauncher({
                 onChange={(event) => setProtocol(event.target.value)}
                 size="small"
                 helperText="Runs every protocol in the message mix unless filtered."
+                InputLabelProps={{ shrink: true }}
                 SelectProps={{
                   displayEmpty: true,
                   renderValue: (value) =>
@@ -457,16 +468,18 @@ export default function RunLauncher({
             {plans.length === 0 && (
               <Alert severity="info">Create a message mix first to launch an execution.</Alert>
             )}
+            <Stack direction="row" justifyContent="flex-end" spacing={1}>
+              <Button variant="outlined" onClick={onCancel}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="contained" disabled={submitting || !planId}>
+                {submitting ? "Launching..." : "Launch execution"}
+              </Button>
+            </Stack>
           </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="contained" disabled={submitting || !planId}>
-            {submitting ? "Launching..." : "Launch execution"}
-          </Button>
-        </DialogActions>
-      </Box>
+        </Box>
+      </Paper>
       {node}
-    </Dialog>
+    </Box>
   );
 }
