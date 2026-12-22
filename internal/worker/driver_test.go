@@ -399,3 +399,30 @@ func TestDriverContextCancel(t *testing.T) {
 		t.Fatalf("rendered=%d, want 0", rendered)
 	}
 }
+
+func TestDriverSkipsMessagesWithoutReference(t *testing.T) {
+	sess := &fakeSession{}
+	d := newTestDriver(sess, model.Shard{StartIndex: 0, Count: 5}, func(i int64) (string, error) {
+		if i == 2 {
+			return "", generate.ErrNoReference
+		}
+		return fmt.Sprintf("m-%d", i), nil
+	})
+
+	sent, err := d.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if sent != 4 {
+		t.Fatalf("sent=%d, want 4", sent)
+	}
+	want := []string{"m-0", "m-1", "m-3", "m-4"}
+	if len(sess.messages) != len(want) {
+		t.Fatalf("messages=%v, want %v", sess.messages, want)
+	}
+	for i, got := range sess.messages {
+		if got != want[i] {
+			t.Fatalf("message[%d]=%q, want %q", i, got, want[i])
+		}
+	}
+}

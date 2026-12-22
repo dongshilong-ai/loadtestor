@@ -124,7 +124,7 @@ make web-build   # cd web && npm ci && npm run build
    (FIX/BIN), password, and optional FIX sender/target comp IDs. CSV columns:
    `name,endpoint,protocol,password,sender_comp_id,target_comp_id,enabled`. Use **Test** (or
    **Test all users**) to validate connectivity / login / logoff.
-2. **Messages** → *New message* (seven defaults are seeded automatically on startup — see
+2. **Messages** → *New message* (ten defaults are seeded automatically on startup — see
    below). Add rules for any placeholder (`ClOrdID` = Increase, `Symbol` = Random from list,
    `Qty` = Random from range). For amend/cancel, use an `OrigClOrdID` rule of type
    **Reference previous order**.
@@ -160,6 +160,11 @@ JSON
 
 POD_NAME=worker-1 WORKER_CONFIG=/tmp/worker.json go run ./cmd/worker
 ```
+
+For live binary sessions set `"mode": "live"` and add
+`"lmePublicKeyFile": "/path/to/lme-public.pem"` (a 2048-bit RSA public key in PEM form). The
+worker leases each binary user's CompID/password, encrypts the password (UTC timestamp prefix +
+RSA-OAEP/SHA-1) and logs on before sending that slice's messages.
 
 Each worker claims a slice, identifies its protocol, leases an available matching user from
 Settings, processes, releases the user, and exits when no slices (or no user) remain. Start
@@ -230,7 +235,7 @@ See [`deploy/helm/loadtest/README.md`](deploy/helm/loadtest/README.md) for all v
 
 ## Default messages
 
-On startup the API **idempotently seeds seven messages** with a complete set of default rules
+On startup the API **idempotently seeds ten messages** with a complete set of default rules
 (so every placeholder renders). Existing/edited messages are never overwritten.
 
 | Message | Protocol | Notes |
@@ -238,10 +243,13 @@ On startup the API **idempotently seeds seven messages** with a complete set of 
 | FIX New Order Single | FIX | `ClOrdID` sequence, weighted symbols, side/qty/price/ordtype |
 | FIX Order Cancel/Replace (Amend) | FIX | `OrigClOrdID` references a prior New Order's `ClOrdID` |
 | FIX Order Cancel Request | FIX | `OrigClOrdID` reference |
-| Binary New Order | Binary (LME) | hex-safe numeric IDs, symbols/side/qty/price ticks |
+| Binary New Order | Binary (LME) | JSON field map; SecurityID/side/qty/price |
 | Binary Amend | Binary | `OrigClOrdID` reference (previous) |
 | Binary Cancel | Binary | `OrigClOrdID` reference (previous) |
-| Binary Mass Quote | Binary | quote id, symbol, bid/ask px & size |
+| Binary Mass Quote | Binary | quote id, SecurityID, bid/ask px & size |
+| Binary Option New Order (Limit) | Binary (LME) | `OrderType=2` only; option Security IDs; `OPT…` ClOrdID |
+| Binary Option Amend (Limit) | Binary | `OrderType=2` only; references the option New Order |
+| Binary Option Mass Quote | Binary | option Security IDs, bid/ask quotes |
 
 Disable seeding with `SEED_DEFAULTS=false`.
 
@@ -302,8 +310,8 @@ protocol-specific slices, seed history, and per-protocol traffic estimates**,
 client-go orchestrator (and a no-op local mode), and the Helm chart.
 
 **Designed / next:**
-- `mode: live` worker processing wired to the in-house FIX/LME **Session** client (currently
-  `simulate` drains slices quickly; live mode marks slices `FAILED`).
+- `mode: live` binary (LME) processing is wired to the built-in binary **Session** client
+  (logon/logout, new/amend/cancel order, mass quote). FIX live sessions are still pending.
 - pcap **segment discovery → FIX/BIN correlation → Parquet + HDR histograms** (the analysis
   pipeline). Stats shown in the demo are illustrative until this lands.
 - Retention/cleanup; `kind` integration test; scale runbook.

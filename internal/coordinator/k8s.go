@@ -21,6 +21,7 @@ const (
 	captureVolumeName     = "captures"
 	runtimeVolumeName     = "runtime"
 	captureScriptVolume   = "capture-script"
+	lmeKeyVolume          = "lme-key"
 	runtimeMountPath      = "/run/loadtest"
 	jobTTLSeconds         = int32(600)
 )
@@ -124,6 +125,10 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 	}
 
 	captureCommand := []string{"/capture.sh"}
+	workerMounts := []corev1.VolumeMount{
+		{Name: captureVolumeName, MountPath: spec.CaptureDir},
+		{Name: runtimeVolumeName, MountPath: runtimeMountPath},
+	}
 	captureMounts := []corev1.VolumeMount{
 		{Name: captureVolumeName, MountPath: spec.CaptureDir},
 		{Name: runtimeVolumeName, MountPath: runtimeMountPath},
@@ -143,6 +148,26 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 				EmptyDir: &corev1.EmptyDirVolumeSource{},
 			},
 		},
+	}
+	if spec.LMEKeySecret != "" {
+		key := spec.LMEKeySecretKey
+		if key == "" {
+			key = "public.pem"
+		}
+		workerMounts = append(workerMounts, corev1.VolumeMount{
+			Name:      lmeKeyVolume,
+			MountPath: "/etc/lme",
+			ReadOnly:  true,
+		})
+		volumes = append(volumes, corev1.Volume{
+			Name: lmeKeyVolume,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: spec.LMEKeySecret,
+					Items:      []corev1.KeyToPath{{Key: key, Path: key}},
+				},
+			},
+		})
 	}
 	if spec.CaptureScriptConfigMap != "" {
 		captureCommand = []string{"/scripts/capture.sh"}
@@ -189,10 +214,7 @@ func (k *K8sOrchestrator) buildJob(spec WorkerJobSpec) *batchv1.Job {
 									FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
 								},
 							}),
-							VolumeMounts: []corev1.VolumeMount{
-								{Name: captureVolumeName, MountPath: spec.CaptureDir},
-								{Name: runtimeVolumeName, MountPath: runtimeMountPath},
-							},
+							VolumeMounts: workerMounts,
 							Resources: corev1.ResourceRequirements{
 								Requests: corev1.ResourceList{
 									corev1.ResourceCPU:    resource.MustParse("100m"),

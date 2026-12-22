@@ -83,6 +83,10 @@ func (d *Driver) Run(ctx context.Context) (int64, error) {
 
 		msg, err := d.Render(i)
 		if err != nil {
+			if errors.Is(err, generate.ErrNoReference) {
+				d.sink("warn", fmt.Sprintf("worker: shard %d index %d skipped: %v", d.Shard.ID, i, err))
+				continue
+			}
 			wrapped := fmt.Errorf("worker: shard %d index %d render: %w", d.Shard.ID, i, err)
 			d.sink("error", wrapped.Error())
 			return sent, wrapped

@@ -8,7 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"example.com/loadtest/internal/generate"
+	"example.com/loadtest/internal/lme"
+	"example.com/loadtest/internal/model"
 )
 
 type Claimer interface {
@@ -55,14 +60,209 @@ func (p *SimulatedProcessor) Process(ctx context.Context, s Slice, u WorkerCred)
 	}
 }
 
-// LiveProcessor is the placeholder for a real FIX/LME session client.
-// TODO: wire the in-house session client using the leased user and MaxMessages.
+// LiveProcessor drives real binary (LME) sessions. It loads the run's message
+// mix, templates and rules from the API, filters the mix to the slice's
+// protocol, and sends the slice's deterministic message range through a
+// session leased from the worker user.
 type LiveProcessor struct {
-	MaxMessages int64
+	MaxMessages       int64
+	Client            *ClaimClient
+	PublicKeyPEM      []byte
+	DialTimeout       time.Duration
+	LogonTimeout      time.Duration
+	HeartbeatInterval time.Duration
+	Now               func() time.Time
+
+	mu      sync.Mutex
+	configs map[string]*liveMixConfig
 }
 
-func (p *LiveProcessor) Process(context.Context, Slice, WorkerCred) error {
-	return errors.New("worker: live session client not configured")
+type liveMixConfig struct {
+	mix       model.Mix
+	templates map[string]model.Template
+	rules     map[string]map[string]model.Rule
+	catalog   generate.Catalog
+}
+
+func (p *LiveProcessor) Process(ctx context.Context, s Slice, u WorkerCred) error {
+	if normalizeWorkerProtocol(s.Protocol) != "bin" {
+		return fmt.Errorf("worker: live session client not configured for protocol %q", s.Protocol)
+	}
+	if p.Client == nil {
+		return errors.New("worker: live binary session requires an API client")
+	}
+	if s.PlanID == "" {
+		return fmt.Errorf("worker: slice %d has no mix id", s.ID)
+	}
+
+	cfg, err := p.load(ctx, s.PlanID)
+	if err != nil {
+		return err
+	}
+	filtered := filterMixProtocol(cfg.mix, cfg.templates, "bin")
+	if len(filtered.Items) == 0 {
+		return fmt.Errorf("worker: mix %s has no binary messages", s.PlanID)
+	}
+
+	count := s.MessageCount
+	if p.MaxMessages > 0 && count > p.MaxMessages {
+		count = p.MaxMessages
+	}
+	if count <= 0 {
+		return nil
+	}
+	// The slice does not carry the planned shard index; the per-shard seed and
+	// message range already make generation unique and reproducible, so use a
+	// stable shard component.
+	shard := model.Shard{
+		RunID:      s.RunID,
+		ID:         0,
+		StartIndex: s.MessageStart,
+		Count:      count,
+		Rate:       s.Rate,
+		Seed:       s.Seed,
+	}
+	render := MixRenderer(shard, filtered, cfg.templates, cfg.rules, cfg.catalog)
+
+	compID := strings.TrimSpace(u.SenderCompID)
+	if compID == "" {
+		compID = strings.TrimSpace(u.Name)
+	}
+	if compID == "" {
+		return fmt.Errorf("worker: binary user %s has no CompID", u.ID)
+	}
+
+	session, err := lme.Dial(ctx, lme.Config{
+		Endpoint:          u.Endpoint,
+		CompID:            compID,
+		Password:          u.Password,
+		PublicKeyPEM:      p.PublicKeyPEM,
+		HeartbeatInterval: p.HeartbeatInterval,
+		DialTimeout:       p.DialTimeout,
+		LogonTimeout:      p.LogonTimeout,
+		Now:               p.Now,
+	})
+	if err != nil {
+		return fmt.Errorf("worker: binary logon to %s: %w", u.Endpoint, err)
+	}
+	defer session.Close()
+
+	var scheduler *Scheduler
+	if shard.Rate > 0 {
+		scheduler = NewScheduler(ConstantProfile(shard.Rate), RealClock{})
+	}
+	drv := &Driver{
+		Shard:      shard,
+		Session:    &liveSession{session},
+		Scheduler:  scheduler,
+		Render:     render,
+		MaxRetries: 2,
+		Sink: func(level, msg string) {
+			if level == "error" || level == "warn" {
+				log.Printf("%s", msg)
+			}
+		},
+	}
+	sent, err := drv.Run(ctx)
+	if err != nil {
+		return err
+	}
+	if sent < shard.Count {
+		log.Printf("worker: slice %d sent %d of %d messages (%d skipped: no prior reference)",
+			s.ID, sent, shard.Count, shard.Count-sent)
+	}
+	return nil
+}
+
+func (p *LiveProcessor) load(ctx context.Context, mixID string) (*liveMixConfig, error) {
+	p.mu.Lock()
+	cfg := p.configs[mixID]
+	p.mu.Unlock()
+	if cfg != nil {
+		return cfg, nil
+	}
+
+	mix, err := p.Client.GetMix(ctx, mixID)
+	if err != nil {
+		return nil, fmt.Errorf("worker: load mix %s: %w", mixID, err)
+	}
+	templates := make(map[string]model.Template, len(mix.Items))
+	rules := make(map[string]map[string]model.Rule, len(mix.Items))
+	for _, item := range mix.Items {
+		if _, ok := templates[item.TemplateID]; ok {
+			continue
+		}
+		tmpl, err := p.Client.GetTemplate(ctx, item.TemplateID)
+		if err != nil {
+			return nil, fmt.Errorf("worker: load template %s: %w", item.TemplateID, err)
+		}
+		templates[tmpl.ID] = tmpl
+		rs, err := p.Client.ListRules(ctx, tmpl.ID)
+		if err != nil {
+			return nil, fmt.Errorf("worker: load rules for %s: %w", tmpl.ID, err)
+		}
+		byField := make(map[string]model.Rule, len(rs))
+		for _, r := range rs {
+			byField[r.Field] = r
+		}
+		rules[tmpl.ID] = byField
+	}
+
+	cfg = &liveMixConfig{mix: mix, templates: templates, rules: rules}
+	p.mu.Lock()
+	if p.configs == nil {
+		p.configs = make(map[string]*liveMixConfig)
+	}
+	p.configs[mixID] = cfg
+	p.mu.Unlock()
+	return cfg, nil
+}
+
+func filterMixProtocol(mix model.Mix, templates map[string]model.Template, protocol string) model.Mix {
+	out := model.Mix{ID: mix.ID, Name: mix.Name}
+	for _, item := range mix.Items {
+		tmpl, ok := templates[item.TemplateID]
+		if !ok {
+			continue
+		}
+		if normalizeWorkerProtocol(tmpl.Protocol) == protocol {
+			out.Items = append(out.Items, item)
+		}
+	}
+	return out
+}
+
+func normalizeWorkerProtocol(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "fix":
+		return "fix"
+	case "lme", "bin":
+		return "bin"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+// liveSession adapts the LME session to the driver's Session interface,
+// translating its disconnect sentinel.
+type liveSession struct {
+	s *lme.Session
+}
+
+func (l *liveSession) Send(msg string) error {
+	err := l.s.Send(msg)
+	if errors.Is(err, lme.ErrDisconnected) {
+		return ErrDisconnected
+	}
+	return err
+}
+
+func (l *liveSession) Reconnect(ctx context.Context) error {
+	err := l.s.Reconnect(ctx)
+	if errors.Is(err, lme.ErrDisconnected) {
+		return ErrDisconnected
+	}
+	return err
 }
 
 const (

@@ -52,6 +52,12 @@ spec:
               value: "http://{{ include "loadtest.apiName" . }}:{{ .Values.api.service.port }}"
             - name: CAPTURE_SCRIPT_CONFIGMAP
               value: "{{ include "loadtest.fullname" . }}-capture-script"
+            - name: WORKER_MODE
+              value: {{ .Values.worker.mode | quote }}
+            {{- if or .Values.worker.lmePublicKey .Values.worker.lmeExistingSecret }}
+            - name: LME_PUBLIC_KEY_SECRET
+              value: {{ include "loadtest.lmeKeySecretName" . | quote }}
+            {{- end }}
           livenessProbe:
             httpGet: { path: /healthz, port: http }
             initialDelaySeconds: 5

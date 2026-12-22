@@ -109,7 +109,7 @@ func (h *handlers) previewPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := 0; i < req.Count; i++ {
 		index := req.StartIndex + int64(i)
-		c := generate.Context{Seed: req.Seed, Shard: 0, Index: index, Ref: resolver}
+		c := generate.Context{Seed: req.Seed, Shard: 0, Index: index, Ref: resolver, AllowFallback: true}
 		tid, err := generate.SelectTemplate(mix, c)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
@@ -122,6 +122,9 @@ func (h *handlers) previewPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		raw, err := generate.Render(tmpl, rulesBy[tid], c, catalog)
 		if err != nil {
+			if errors.Is(err, generate.ErrNoReference) {
+				continue
+			}
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}

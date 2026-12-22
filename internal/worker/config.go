@@ -13,6 +13,7 @@ type Config struct {
 	RunID                 string `json:"runId"`
 	WorkerID              string `json:"workerId"`
 	PasswordFile          string `json:"passwordFile"`
+	LMEPublicKeyFile      string `json:"lmePublicKeyFile"`
 	Mode                  string `json:"mode"`
 	PollIntervalSeconds   int    `json:"pollIntervalSeconds"`
 	SimulateMaxMessages   int64  `json:"simulateMaxMessages"`
@@ -43,11 +44,12 @@ func LoadConfig(path string) (Config, error) {
 // (endpoints/seed) are passed — those come from the claimed work slice.
 func LoadConfigFromEnv() (Config, error) {
 	cfg := Config{
-		APIBaseURL:   os.Getenv("API_BASE_URL"),
-		RunID:        os.Getenv("RUN_ID"),
-		WorkerID:     os.Getenv("WORKER_ID"),
-		PasswordFile: os.Getenv("WORKER_PASSWORD_FILE"),
-		Mode:         os.Getenv("WORKER_MODE"),
+		APIBaseURL:       os.Getenv("API_BASE_URL"),
+		RunID:            os.Getenv("RUN_ID"),
+		WorkerID:         os.Getenv("WORKER_ID"),
+		PasswordFile:     os.Getenv("WORKER_PASSWORD_FILE"),
+		LMEPublicKeyFile: os.Getenv("LME_PUBLIC_KEY_FILE"),
+		Mode:             os.Getenv("WORKER_MODE"),
 	}
 	if v := strings.TrimSpace(os.Getenv("POLL_INTERVAL_SECONDS")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -72,6 +74,7 @@ func normalizeConfig(cfg Config, source string) (Config, error) {
 	cfg.RunID = strings.TrimSpace(cfg.RunID)
 	cfg.WorkerID = strings.TrimSpace(cfg.WorkerID)
 	cfg.PasswordFile = strings.TrimSpace(cfg.PasswordFile)
+	cfg.LMEPublicKeyFile = strings.TrimSpace(cfg.LMEPublicKeyFile)
 	cfg.Mode = strings.TrimSpace(cfg.Mode)
 
 	if cfg.APIBaseURL == "" {

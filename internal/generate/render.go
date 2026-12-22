@@ -31,6 +31,9 @@ func Render(t model.Template, rules map[string]model.Rule, ctx Context, catalog 
 			rule.Field = tok.Placeholder
 		}
 		value := ApplyRule(rule, ctx, catalog)
+		if err, ok := value.(error); ok {
+			return "", err
+		}
 		if value == nil {
 			return "", fmt.Errorf("placeholder %q produced no value", tok.Placeholder)
 		}

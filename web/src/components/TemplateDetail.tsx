@@ -111,7 +111,7 @@ export default function TemplateDetail({
             {template.name}
           </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
-            {template.id}
+            Template ID: {template.id}
           </Typography>
         </Box>
         <Chip size="small" label={protocolLabel(template.protocol)} variant="outlined" />

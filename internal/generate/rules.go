@@ -2,6 +2,7 @@ package generate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -22,7 +23,16 @@ type Context struct {
 	Shard int
 	Index int64
 	Ref   RefFunc
+	// AllowFallback uses the configured fallback when Ref finds no matching
+	// prior message. Previews and validation set this; live generation leaves
+	// it false so the message can be skipped instead.
+	AllowFallback bool
 }
+
+// ErrNoReference reports that a live generation context has a reference
+// resolver but no prior message matching the reference. Callers should skip
+// that message and continue with the next index.
+var ErrNoReference = errors.New("generate: no prior message available for reference")
 
 type Catalog map[string]map[string]any
 
@@ -78,13 +88,16 @@ func applyRef(r model.Rule, ctx Context) any {
 		if v, ok := ctx.Ref(ctx, refField, templateID, mode, maxLookback); ok {
 			return v
 		}
+		if !ctx.AllowFallback {
+			return ErrNoReference
+		}
 	}
 
 	// A fallback is configured by providing fallback_start. The prefix may be
 	// empty (e.g. numeric binary identifiers), so it is not used as the marker.
 	start, hasStart := toFloat(r.Params["fallback_start"])
 	if !hasStart {
-		return nil
+		return ErrNoReference
 	}
 	prefix, _ := r.Params["fallback_prefix"].(string)
 	step, _ := toFloat(r.Params["fallback_step"])

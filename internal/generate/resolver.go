@@ -35,6 +35,9 @@ func NewMixResolver(mix model.Mix, templates map[string]model.Template, rulesByT
 			return "", false
 		}
 		v := ApplyRule(r, ci, catalog)
+		if err, ok := v.(error); ok && err != nil {
+			return "", false
+		}
 		if v == nil {
 			return "", false
 		}

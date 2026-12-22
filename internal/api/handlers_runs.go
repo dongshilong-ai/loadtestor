@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"example.com/loadtest/internal/generate"
+	"example.com/loadtest/internal/lme"
 	"example.com/loadtest/internal/model"
 	"example.com/loadtest/internal/store"
 	"example.com/loadtest/internal/worker"
@@ -435,6 +437,7 @@ func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, tota
 		}
 		resolver := generate.NewMixResolver(filtered, templates, rulesBy, generate.Catalog(cat), seed, 0, 0)
 		var sum float64
+		counted := 0
 		for i := 0; i < samples; i++ {
 			c := generate.Context{Seed: seed, Shard: 0, Index: int64(i), Ref: resolver}
 			tid, e := generate.SelectTemplate(filtered, c)
@@ -447,17 +450,35 @@ func (h *handlers) estimateTraffic(ctx context.Context, mixID string, seed, tota
 			}
 			msg, e := generate.Render(tmpl, rulesBy[tid], c, generate.Catalog(cat))
 			if e != nil {
+				if errors.Is(e, generate.ErrNoReference) {
+					continue
+				}
 				return nil, 0, 0, 0, e
 			}
 			size := len(msg)
 			if tmpl.Protocol == "lme" {
-				size /= 2
+				if strings.HasPrefix(strings.TrimSpace(msg), "{") {
+					frame, e := lme.EncodeJSON([]byte(msg), lme.Header{SeqNum: 1, CompID: "LOADTEST", SendingTime: time.Unix(0, 0)})
+					if e != nil {
+						return nil, 0, 0, 0, fmt.Errorf("encode binary sample: %w", e)
+					}
+					size = len(frame)
+				} else {
+					size /= 2
+				}
 			}
 			sum += float64(size)
+			counted++
 		}
-		avg := sum / float64(samples)
-		payload := int64(avg * float64(a.count))
-		pcap := int64((avg + frameOverhead) * float64(a.count))
+		avg := 0.0
+		if counted > 0 {
+			avg = sum / float64(counted)
+		}
+		// Samples without a referencable prior message are skipped at run time;
+		// scale the traffic estimate by the fraction that actually renders.
+		sentCount := int64(math.Round(float64(a.count) * float64(counted) / float64(samples)))
+		payload := int64(avg * float64(sentCount))
+		pcap := int64((avg + frameOverhead) * float64(sentCount))
 		key := strings.ToUpper(a.protocol)
 		estimates[key] = protocolTraffic{
 			Protocol:        key,

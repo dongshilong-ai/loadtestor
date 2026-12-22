@@ -105,6 +105,8 @@ export const api = {
   listRules: (templateId: string) =>
     request<Rule[]>("GET", `/api/v1/templates/${templateId}/rules`),
   createRule: (input: RuleInput) => request<Rule>("POST", "/api/v1/rules", input),
+  updateRule: (id: string, input: RuleInput) =>
+    request<Rule>("PUT", `/api/v1/rules/${id}`, input),
   deleteRule: (id: string) => request<void>("DELETE", `/api/v1/rules/${id}`),
 
   listPlans: () => request<Plan[]>("GET", "/api/v1/plans"),

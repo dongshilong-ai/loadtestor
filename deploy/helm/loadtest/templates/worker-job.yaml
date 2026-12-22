@@ -41,12 +41,21 @@ spec:
               value: /run/loadtest/endpoint
             - name: CAPTURE_READY_FILE
               value: /run/loadtest/capture-ready
+            {{- if or .Values.worker.lmePublicKey .Values.worker.lmeExistingSecret }}
+            - name: LME_PUBLIC_KEY_FILE
+              value: /etc/lme/public.pem
+            {{- end }}
           volumeMounts:
             - name: worker-config
               mountPath: /etc/loadtest
               readOnly: true
             - name: runtime
               mountPath: /run/loadtest
+            {{- if or .Values.worker.lmePublicKey .Values.worker.lmeExistingSecret }}
+            - name: lme-key
+              mountPath: /etc/lme
+              readOnly: true
+            {{- end }}
             {{- if .Values.pvc.enabled }}
             - name: captures
               mountPath: /captures
@@ -91,6 +100,14 @@ spec:
           configMap:
             name: {{ include "loadtest.fullname" . }}-capture-script
             defaultMode: 0555
+        {{- if or .Values.worker.lmePublicKey .Values.worker.lmeExistingSecret }}
+        - name: lme-key
+          secret:
+            secretName: {{ include "loadtest.lmeKeySecretName" . }}
+            items:
+              - key: public.pem
+                path: public.pem
+        {{- end }}
         {{- if .Values.pvc.enabled }}
         - name: captures
           persistentVolumeClaim:

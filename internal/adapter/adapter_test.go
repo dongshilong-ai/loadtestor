@@ -41,6 +41,43 @@ func TestValidateLMEValid(t *testing.T) {
 	}
 }
 
+func TestValidateLMEJSON(t *testing.T) {
+	valid := []string{
+		`{"MsgType":6,"SessionStatus":4}`,
+		`{"MsgType":"Logout"}`,
+		`{"MsgType":"TestRequest","TestRequestID":"T1"}`,
+	}
+	for _, message := range valid {
+		if err := Validate("lme", message); err != nil {
+			t.Errorf("Validate(lme, %q) = %v, want nil", message, err)
+		}
+	}
+}
+
+func TestValidateLMEJSONErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{"missing MsgType", `{"SessionStatus":4}`, "MsgType"},
+		{"missing required field", `{"MsgType":12}`, "ClientOrderID"},
+		{"unknown field", `{"MsgType":6,"Bogus":1}`, "Bogus"},
+		{"malformed", `{"MsgType":}`, "decode"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Validate("lme", tt.message)
+			if err == nil {
+				t.Fatalf("Validate(lme, %q) = nil, want error", tt.message)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate(lme, %q) = %q, want error containing %q", tt.message, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestValidateErrors(t *testing.T) {
 	tests := []struct {
 		name     string

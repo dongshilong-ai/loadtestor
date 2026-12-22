@@ -33,9 +33,13 @@ worker:
   # the run's worker_count. The Job is only rendered when runId is set.
   replicas: 4
   runId: ""
-  # "simulate" drains slices quickly for demos; "live" requires the in-house
-  # FIX/LME session client (not yet wired) and will mark slices FAILED.
+  # "simulate" drains slices quickly for demos; "live" drives real binary (LME)
+  # sessions. FIX live sessions are not wired yet and will mark slices FAILED.
   mode: simulate
+  # RSA public key (PEM) used to encrypt binary (LME) Logon passwords. Provide
+  # it inline here or reference an existing Secret containing key public.pem.
+  lmePublicKey: ""
+  lmeExistingSecret: ""
   simulateMaxMessages: 1000
   pollIntervalSeconds: 2
   requestTimeoutSeconds: 15

@@ -55,9 +55,25 @@ func runClaimWorker(cfg worker.Config) int {
 		HTTP:    &http.Client{Timeout: time.Duration(cfg.RequestTimeoutSeconds) * time.Second},
 	}
 
+	var lmePublicKey []byte
+	if cfg.Mode == "live" && cfg.LMEPublicKeyFile != "" {
+		lmePublicKey, err = os.ReadFile(cfg.LMEPublicKeyFile)
+		if err != nil {
+			log.Printf("load LME public key: %v", err)
+			return 2
+		}
+	}
+
 	var proc worker.Processor
 	if cfg.Mode == "live" {
-		proc = &worker.LiveProcessor{MaxMessages: cfg.SimulateMaxMessages}
+		proc = &worker.LiveProcessor{
+			MaxMessages:       0,
+			Client:            client,
+			PublicKeyPEM:      lmePublicKey,
+			DialTimeout:       5 * time.Second,
+			LogonTimeout:      10 * time.Second,
+			HeartbeatInterval: 30 * time.Second,
+		}
 	} else {
 		proc = &worker.SimulatedProcessor{MaxMessages: cfg.SimulateMaxMessages}
 	}

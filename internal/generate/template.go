@@ -16,7 +16,61 @@ func ParseTemplate(body string) ([]Token, error) {
 	if strings.Contains(body, soh) {
 		return parseFixed(body)
 	}
+	if isJSONTemplate(body) {
+		return parseJSON(body), nil
+	}
 	return parseBinary(body)
+}
+
+// isJSONTemplate reports whether body is a JSON object template. Legacy binary
+// templates may also start with '{' (a placeholder), so a JSON object must be
+// followed by a quoted key.
+func isJSONTemplate(body string) bool {
+	trimmed := strings.TrimSpace(body)
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	rest := strings.TrimLeft(trimmed[1:], " \t\r\n")
+	return strings.HasPrefix(rest, "\"")
+}
+
+// parseJSON extracts {identifier} placeholders from a JSON template while
+// leaving the JSON object braces and any other braces as literal text.
+func parseJSON(body string) []Token {
+	var tokens []Token
+	var text strings.Builder
+	flush := func() {
+		if text.Len() > 0 {
+			tokens = append(tokens, Token{Text: text.String()})
+			text.Reset()
+		}
+	}
+	for i := 0; i < len(body); {
+		if body[i] == '{' && i+1 < len(body) && isIdentStart(body[i+1]) {
+			j := i + 1
+			for j < len(body) && isIdentPart(body[j]) {
+				j++
+			}
+			if j < len(body) && body[j] == '}' {
+				flush()
+				tokens = append(tokens, Token{Placeholder: body[i+1 : j]})
+				i = j + 1
+				continue
+			}
+		}
+		text.WriteByte(body[i])
+		i++
+	}
+	flush()
+	return tokens
+}
+
+func isIdentStart(b byte) bool {
+	return b == '_' || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+func isIdentPart(b byte) bool {
+	return isIdentStart(b) || (b >= '0' && b <= '9')
 }
 
 func parseFixed(body string) ([]Token, error) {

@@ -87,6 +87,8 @@ func main() {
 			CaptureDir:             cfg.CaptureDir,
 			APIBaseURL:             envOr("API_BASE_URL", "http://loadtest-api"),
 			CaptureScriptConfigMap: envOr("CAPTURE_SCRIPT_CONFIGMAP", ""),
+			WorkerMode:             envOr("WORKER_MODE", "simulate"),
+			LMEKeySecret:           envOr("LME_PUBLIC_KEY_SECRET", ""),
 		},
 	}
 

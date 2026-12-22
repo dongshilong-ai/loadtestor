@@ -4,6 +4,7 @@ package seed
 
 import (
 	"context"
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,6 +31,10 @@ const (
 	binAmendID  = "11111111-1111-4111-8111-000000000005"
 	binCancelID = "11111111-1111-4111-8111-000000000006"
 	binQuoteID  = "11111111-1111-4111-8111-000000000007"
+
+	binOptNewID   = "11111111-1111-4111-8111-000000000008"
+	binOptAmendID = "11111111-1111-4111-8111-000000000009"
+	binOptQuoteID = "11111111-1111-4111-8111-000000000010"
 )
 
 type rule struct {
@@ -53,22 +58,27 @@ func weighted(values map[string]any) map[string]any { return map[string]any{"val
 func choose(values ...any) map[string]any { return map[string]any{"values": values} }
 
 func ref(templateID, fallbackPrefix string, fallbackStart int) map[string]any {
+	return refTo(templateID, "ClOrdID", fallbackPrefix, fallbackStart, 1)
+}
+
+// refTo references a field on a previously generated message. A zero step makes
+// the fallback a constant, which is useful for fields that must match the
+// original order (security, side).
+func refTo(templateID, field, fallbackPrefix string, fallbackStart, fallbackStep int) map[string]any {
 	return map[string]any{
-		"ref_field":       "ClOrdID",
+		"ref_field":       field,
 		"template_id":     templateID,
 		"mode":            "previous",
 		"max_lookback":    1000,
 		"fallback_prefix": fallbackPrefix,
 		"fallback_start":  fallbackStart,
-		"fallback_step":   1,
+		"fallback_step":   fallbackStep,
 	}
 }
 
 // defaults returns the built-in messages. Every placeholder has a rule.
 func defaults() []message {
 	symbols := weighted(map[string]any{"ALI": 6, "CUP": 3, "ZNC": 1})
-	binSymbols := choose("414C49", "435550", "5A4E43") // ALI / CUP / ZNC in hex
-
 	return []message{
 		{
 			ID: fixNewID, Name: "FIX New Order Single", Protocol: "fix",
@@ -106,45 +116,88 @@ func defaults() []message {
 		},
 		{
 			ID: binNewID, Name: "Binary New Order", Protocol: "lme",
-			Body: "0100{ClOrdID}0A{Symbol}0B{Side}0C{Qty}0D{PriceTicks}FF",
+			Body: `{"MsgType":12,"ClientOrderID":"{ClOrdID}","SecurityID":{SecurityID},"Side":{Side},"OrderQuantity":{Qty},"OrderType":2,"OrderPrice":{Price},"TimeInForce":0,"OrderRestrictions":"D","OrderCapacity":"P","AccountType":3,"OriginationTrader":"{Trader}","InvestmentDecisionWithinFirm":1,"ExecutionWithinFirm":1,"BrokerClientID":"B1"}`,
 			Rules: []rule{
-				{"ClOrdID", "seq", map[string]any{"prefix": "", "start": 1000000000, "step": 1}},
-				{"Symbol", "choice", binSymbols},
-				{"Side", "choice", choose("31", "32")},
-				{"Qty", "int_range", map[string]any{"min": 1000, "max": 9999}},
-				{"PriceTicks", "int_range", map[string]any{"min": 100000, "max": 999999}},
+				{"ClOrdID", "seq", map[string]any{"prefix": "", "start": 1, "step": 1}},
+				{"SecurityID", "choice", choose("1001", "1002")},
+				{"Side", "choice", choose("1", "2")},
+				{"Qty", "int_range", map[string]any{"min": 1, "max": 1000}},
+				{"Price", "decimal_range", map[string]any{"min": 100, "max": 1000, "decimals": 6}},
+				{"Trader", "choice", choose("T1", "T2")},
 			},
 		},
 		{
 			ID: binAmendID, Name: "Binary Amend", Protocol: "lme",
-			Body: "0200{ClOrdID}0A{OrigClOrdID}0B{Symbol}0C{Qty}0D{PriceTicks}FF",
+			Body: `{"MsgType":13,"ClientOrderID":"{ClOrdID}","OriginalClientOrderID":"{OrigClOrdID}","SecurityID":{SecurityID},"Side":{Side},"OrderQuantity":{Qty},"OrderType":2,"OrderPrice":{Price},"TimeInForce":0,"OrderRestrictions":"D","OrderCapacity":"P","AccountType":3,"OriginationTrader":"{Trader}","InvestmentDecisionWithinFirm":1,"ExecutionWithinFirm":1,"BrokerClientID":"B1"}`,
 			Rules: []rule{
-				{"ClOrdID", "seq", map[string]any{"prefix": "", "start": 2000000000, "step": 1}},
-				{"OrigClOrdID", "ref", ref(binNewID, "", 1000000000)},
-				{"Symbol", "choice", binSymbols},
-				{"Qty", "int_range", map[string]any{"min": 1000, "max": 9999}},
-				{"PriceTicks", "int_range", map[string]any{"min": 100000, "max": 999999}},
+				{"ClOrdID", "seq", map[string]any{"prefix": "AMD", "start": 1, "step": 1}},
+				{"OrigClOrdID", "ref", refTo(binNewID, "ClOrdID", "", 1, 1)},
+				{"SecurityID", "ref", refTo(binNewID, "SecurityID", "", 1001, 0)},
+				{"Side", "ref", refTo(binNewID, "Side", "", 1, 0)},
+				{"Qty", "int_range", map[string]any{"min": 1, "max": 1000}},
+				{"Price", "decimal_range", map[string]any{"min": 100, "max": 1000, "decimals": 6}},
+				{"Trader", "ref", refTo(binNewID, "Trader", "T", 1, 0)},
 			},
 		},
 		{
 			ID: binCancelID, Name: "Binary Cancel", Protocol: "lme",
-			Body: "0300{ClOrdID}0A{OrigClOrdID}0B{Symbol}FF",
+			Body: `{"MsgType":15,"ClientOrderID":"{ClOrdID}","OriginalClientOrderID":"{OrigClOrdID}","SecurityID":{SecurityID},"Side":{Side}}`,
 			Rules: []rule{
-				{"ClOrdID", "seq", map[string]any{"prefix": "", "start": 3000000000, "step": 1}},
-				{"OrigClOrdID", "ref", ref(binNewID, "", 1000000000)},
-				{"Symbol", "choice", binSymbols},
+				{"ClOrdID", "seq", map[string]any{"prefix": "CXL", "start": 1, "step": 1}},
+				{"OrigClOrdID", "ref", refTo(binNewID, "ClOrdID", "", 1, 1)},
+				{"SecurityID", "ref", refTo(binNewID, "SecurityID", "", 1001, 0)},
+				{"Side", "ref", refTo(binNewID, "Side", "", 1, 0)},
 			},
 		},
 		{
 			ID: binQuoteID, Name: "Binary Mass Quote", Protocol: "lme",
-			Body: "0400{QuoteID}0A{Symbol}0B{BidPx}0C{AskPx}0D{BidSz}0E{AskSz}FF",
+			Body: `{"MsgType":22,"QuoteID":"{QuoteID}","AccountType":3,"OrderRestrictions":"D","OrderCapacity":"P","OriginationTrader":"{Trader}","ExecutionDecisionWithinFirm":1,"BrokerClientID":"B1","QuoteSets":[{"SecurityID":{SecurityID},"QuoteEntries":[{"QuoteEntryID":1,"QuotePriceLevel":1,"BidSize":{BidSz},"OfferSize":{AskSz},"BidPrice":{BidPx},"OfferPrice":{AskPx}}]}]}`,
 			Rules: []rule{
-				{"QuoteID", "seq", map[string]any{"prefix": "", "start": 4000000000, "step": 1}},
-				{"Symbol", "choice", binSymbols},
-				{"BidPx", "int_range", map[string]any{"min": 100000, "max": 999999}},
-				{"AskPx", "int_range", map[string]any{"min": 100000, "max": 999999}},
-				{"BidSz", "int_range", map[string]any{"min": 1000, "max": 9999}},
-				{"AskSz", "int_range", map[string]any{"min": 1000, "max": 9999}},
+				{"QuoteID", "seq", map[string]any{"prefix": "Q", "start": 1, "step": 1}},
+				{"SecurityID", "choice", choose("1001", "1002")},
+				{"Trader", "choice", choose("T1", "T2")},
+				{"BidPx", "decimal_range", map[string]any{"min": 100, "max": 500, "decimals": 6}},
+				{"AskPx", "decimal_range", map[string]any{"min": 501, "max": 1000, "decimals": 6}},
+				{"BidSz", "int_range", map[string]any{"min": 1, "max": 1000}},
+				{"AskSz", "int_range", map[string]any{"min": 1, "max": 1000}},
+			},
+		},
+		{
+			ID: binOptNewID, Name: "Binary Option New Order (Limit)", Protocol: "lme",
+			Body: `{"MsgType":12,"ClientOrderID":"{ClOrdID}","SecurityID":{SecurityID},"Side":{Side},"OrderQuantity":{Qty},"OrderType":2,"OrderPrice":{Price},"TimeInForce":0,"OrderRestrictions":"D","OrderCapacity":"P","AccountType":3,"OriginationTrader":"{Trader}","InvestmentDecisionWithinFirm":1,"ExecutionWithinFirm":1,"BrokerClientID":"B1"}`,
+			Rules: []rule{
+				{"ClOrdID", "seq", map[string]any{"prefix": "OPT", "start": 1, "step": 1}},
+				{"SecurityID", "choice", choose("2001", "2002")},
+				{"Side", "choice", choose("1", "2")},
+				{"Qty", "int_range", map[string]any{"min": 1, "max": 100}},
+				{"Price", "decimal_range", map[string]any{"min": 1, "max": 100, "decimals": 6}},
+				{"Trader", "choice", choose("T1", "T2")},
+			},
+		},
+		{
+			ID: binOptAmendID, Name: "Binary Option Amend (Limit)", Protocol: "lme",
+			Body: `{"MsgType":13,"ClientOrderID":"{ClOrdID}","OriginalClientOrderID":"{OrigClOrdID}","SecurityID":{SecurityID},"Side":{Side},"OrderQuantity":{Qty},"OrderType":2,"OrderPrice":{Price},"TimeInForce":0,"OrderRestrictions":"D","OrderCapacity":"P","AccountType":3,"OriginationTrader":"{Trader}","InvestmentDecisionWithinFirm":1,"ExecutionWithinFirm":1,"BrokerClientID":"B1"}`,
+			Rules: []rule{
+				{"ClOrdID", "seq", map[string]any{"prefix": "OPTA", "start": 1, "step": 1}},
+				{"OrigClOrdID", "ref", refTo(binOptNewID, "ClOrdID", "OPT", 1, 1)},
+				{"SecurityID", "ref", refTo(binOptNewID, "SecurityID", "", 2001, 0)},
+				{"Side", "ref", refTo(binOptNewID, "Side", "", 1, 0)},
+				{"Qty", "int_range", map[string]any{"min": 1, "max": 100}},
+				{"Price", "decimal_range", map[string]any{"min": 1, "max": 100, "decimals": 6}},
+				{"Trader", "ref", refTo(binOptNewID, "Trader", "T", 1, 0)},
+			},
+		},
+		{
+			ID: binOptQuoteID, Name: "Binary Option Mass Quote", Protocol: "lme",
+			Body: `{"MsgType":22,"QuoteID":"{QuoteID}","AccountType":3,"OrderRestrictions":"D","OrderCapacity":"P","OriginationTrader":"{Trader}","ExecutionDecisionWithinFirm":1,"BrokerClientID":"B1","QuoteSets":[{"SecurityID":{SecurityID},"QuoteEntries":[{"QuoteEntryID":1,"QuotePriceLevel":1,"BidSize":{BidSz},"OfferSize":{AskSz},"BidPrice":{BidPx},"OfferPrice":{AskPx}}]}]}`,
+			Rules: []rule{
+				{"QuoteID", "seq", map[string]any{"prefix": "OPTQ", "start": 1, "step": 1}},
+				{"SecurityID", "choice", choose("2001", "2002")},
+				{"Trader", "choice", choose("T1", "T2")},
+				{"BidPx", "decimal_range", map[string]any{"min": 1, "max": 50, "decimals": 6}},
+				{"AskPx", "decimal_range", map[string]any{"min": 51, "max": 100, "decimals": 6}},
+				{"BidSz", "int_range", map[string]any{"min": 1, "max": 100}},
+				{"AskSz", "int_range", map[string]any{"min": 1, "max": 100}},
 			},
 		},
 	}
@@ -154,7 +207,6 @@ func defaults() []message {
 // existing templates are left untouched, and rules are only added when a field
 // has no rule yet. It returns how many messages and rules were created.
 func LoadDefaults(ctx context.Context, s Store) (createdMessages, createdRules int, err error) {
-	ruleNum := 0
 	for _, msg := range defaults() {
 		if err := checkRuleCoverage(msg); err != nil {
 			return createdMessages, createdRules, err
@@ -181,12 +233,11 @@ func LoadDefaults(ctx context.Context, s Store) (createdMessages, createdRules i
 		}
 
 		for _, r := range msg.Rules {
-			ruleNum++
 			if fields[r.Field] {
 				continue
 			}
 			rec := store.RuleRecord{
-				ID:         fmt.Sprintf("22222222-2222-4222-8222-%012d", ruleNum),
+				ID:         ruleID(msg.ID, r.Field),
 				TemplateID: msg.ID,
 				Field:      r.Field,
 				Type:       r.Type,
@@ -199,6 +250,17 @@ func LoadDefaults(ctx context.Context, s Store) (createdMessages, createdRules i
 		}
 	}
 	return createdMessages, createdRules, nil
+}
+
+// ruleID derives a stable UUID (version 5 style) from the template and field so
+// adding rules to a previously seeded database cannot collide with the
+// sequential IDs used by older releases.
+func ruleID(templateID, field string) string {
+	sum := sha1.Sum([]byte(templateID + "\x00" + field))
+	b := sum[:16]
+	b[6] = (b[6] & 0x0f) | 0x50
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // checkRuleCoverage verifies every placeholder in a message has a default rule.

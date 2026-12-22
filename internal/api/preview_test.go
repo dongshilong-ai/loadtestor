@@ -86,3 +86,26 @@ func TestPreviewPlanCountCap(t *testing.T) {
 		t.Fatalf("messages = %d, want cap %d", len(got.Messages), maxPreviewCount)
 	}
 }
+
+func TestPreviewPlanSkipsMessagesWithoutReference(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID] = store.TemplateRecord{
+		ID: tmplID, Name: "Cancel", Protocol: "fix",
+		Body: "35=F\x0111={ClOrdID}\x0141={OrigClOrdID}",
+	}
+	fs.rules[ruleID] = store.RuleRecord{ID: ruleID, TemplateID: tmplID, Field: "ClOrdID", Type: "seq",
+		Params: map[string]any{"prefix": "CXL", "start": 1.0, "step": 1.0}}
+	fs.rules[ruleID2] = store.RuleRecord{ID: ruleID2, TemplateID: tmplID, Field: "OrigClOrdID", Type: "ref",
+		Params: map[string]any{"ref_field": "ClOrdID", "template_id": tmplID2, "mode": "previous", "max_lookback": 100.0}}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "p", Items: []model.MixItem{{TemplateID: tmplID, Weight: 1}}}
+
+	h := NewRouterWithRuns(fs, nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/plans/"+mixID+"/preview", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[previewResponse](t, rec)
+	if len(got.Messages) != 0 {
+		t.Fatalf("messages = %d, want 0 (no referencable messages)", len(got.Messages))
+	}
+}

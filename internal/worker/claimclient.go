@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"example.com/loadtest/internal/model"
 )
 
 type Slice struct {
@@ -151,6 +153,59 @@ func (c *ClaimClient) ReleaseSlice(ctx context.Context, runID string, sliceID in
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return responseError(fmt.Sprintf("release slice %d", sliceID), resp)
+	}
+	return nil
+}
+
+// GetMix loads a message mix for live rendering.
+func (c *ClaimClient) GetMix(ctx context.Context, mixID string) (model.Mix, error) {
+	var mix model.Mix
+	endpoint := c.baseURL() + "/api/v1/mixes/" + url.PathEscape(mixID)
+	if err := c.getJSON(ctx, endpoint, &mix, "get mix "+mixID); err != nil {
+		return model.Mix{}, err
+	}
+	return mix, nil
+}
+
+// GetTemplate loads a single message template.
+func (c *ClaimClient) GetTemplate(ctx context.Context, templateID string) (model.Template, error) {
+	var tmpl model.Template
+	endpoint := c.baseURL() + "/api/v1/templates/" + url.PathEscape(templateID)
+	if err := c.getJSON(ctx, endpoint, &tmpl, "get template "+templateID); err != nil {
+		return model.Template{}, err
+	}
+	return tmpl, nil
+}
+
+// ListRules loads the variation rules for a template.
+func (c *ClaimClient) ListRules(ctx context.Context, templateID string) ([]model.Rule, error) {
+	var rules []model.Rule
+	endpoint := c.baseURL() + "/api/v1/templates/" + url.PathEscape(templateID) + "/rules"
+	if err := c.getJSON(ctx, endpoint, &rules, "list rules "+templateID); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+
+func (c *ClaimClient) getJSON(ctx context.Context, endpoint string, out any, action string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("worker: %s: %w", action, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return responseError(action, resp)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("worker: %s: decode response: %w", action, err)
 	}
 	return nil
 }

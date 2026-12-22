@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"example.com/loadtest/web"
 )
@@ -78,7 +79,17 @@ func NewRouterWithRuns(s Store, runs RunService) http.Handler {
 	})
 
 	// Static control UI. More specific /api/v1 patterns above take precedence.
-	mux.Handle("GET /", http.FileServerFS(web.FS()))
+	// Hashed bundles are immutable; index.html must be revalidated so a rebuilt
+	// UI is picked up immediately.
+	static := http.FileServerFS(web.FS())
+	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		static.ServeHTTP(w, r)
+	}))
 
 	return mux
 }

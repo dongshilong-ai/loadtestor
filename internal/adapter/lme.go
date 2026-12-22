@@ -3,11 +3,23 @@ package adapter
 import (
 	"fmt"
 	"strings"
+
+	"example.com/loadtest/internal/lme"
 )
 
 func validateLME(message string) error {
 	if message == "" {
 		return fmt.Errorf("lme: message is empty")
+	}
+
+	trimmed := strings.TrimSpace(message)
+	if strings.HasPrefix(trimmed, "{") {
+		// JSON templates (the native binary representation) are validated by
+		// encoding them with a placeholder header.
+		if rest := strings.TrimLeft(trimmed[1:], " \t\r\n"); strings.HasPrefix(rest, "\"") {
+			return lme.ValidateJSON([]byte(trimmed))
+		}
+		return fmt.Errorf("lme: unresolved placeholder or brace in message")
 	}
 	if strings.ContainsAny(message, "{}") {
 		return fmt.Errorf("lme: unresolved placeholder or brace in message")

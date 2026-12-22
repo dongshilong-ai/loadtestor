@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Box,
   Button,
@@ -35,6 +35,15 @@ interface RuleDraft {
   params: Record<string, unknown>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function paramString(value: unknown, fallback: string): string {
+  if (value === undefined || value === null) return fallback;
+  return String(value);
+}
+
 function buildRule(
   mechanism: Mechanism,
   field: string,
@@ -54,9 +63,6 @@ function buildRule(
   refTemplate: string,
   refMode: string,
   refLookback: string,
-  refPrefix: string,
-  refStart: string,
-  refStep: string,
 ): RuleDraft | { error: string } {
   if (!field.trim()) return { error: "Field is required" };
 
@@ -130,21 +136,13 @@ function buildRule(
 
   if (mechanism === "ref") {
     const lookback = Number(refLookback);
-    const startNum = Number(refStart);
-    const stepNum = Number(refStep);
     if (!Number.isFinite(lookback) || lookback <= 0) {
       return { error: "Lookback must be a positive number" };
-    }
-    if (!Number.isFinite(startNum) || !Number.isFinite(stepNum)) {
-      return { error: "Fallback start and step must be numbers" };
     }
     const params: Record<string, unknown> = {
       ref_field: refField.trim() || "ClOrdID",
       mode: refMode === "random" ? "random" : "previous",
       max_lookback: Math.round(lookback),
-      fallback_prefix: refPrefix,
-      fallback_start: startNum,
-      fallback_step: stepNum,
     };
     if (refTemplate) params.template_id = refTemplate;
     return { type: "ref", params };
@@ -173,7 +171,9 @@ export default function RulesManager({
 }) {
   const [rules, setRules] = useState<Rule[]>([]);
   const [loading, setLoading] = useState(true);
-  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
 
   const [field, setField] = useState("");
   const [mechanism, setMechanism] = useState<Mechanism>("seq");
@@ -194,9 +194,6 @@ export default function RulesManager({
   const [refTemplate, setRefTemplate] = useState("");
   const [refMode, setRefMode] = useState<"previous" | "random">("previous");
   const [refLookback, setRefLookback] = useState("1000");
-  const [refPrefix, setRefPrefix] = useState("ORD");
-  const [refStart, setRefStart] = useState("1");
-  const [refStep, setRefStep] = useState("1");
 
   const load = async () => {
     setLoading(true);
@@ -209,16 +206,95 @@ export default function RulesManager({
     }
   };
 
+  function resetForm() {
+    setEditingId(null);
+    setField("");
+    setMechanism("seq");
+    setDirection("increase");
+    setPrefix("ID");
+    setStart("1");
+    setStep("1");
+    setRangeType("int_range");
+    setMin("1");
+    setMax("100");
+    setDecimals("2");
+    setListType("choice");
+    setValuesText("A, B, C");
+    setAdvancedType("normal");
+    setAdvancedParams(ADVANCED_EXAMPLES.normal);
+    setRefField("ClOrdID");
+    setRefTemplate("");
+    setRefMode("previous");
+    setRefLookback("1000");
+  }
+
   useEffect(() => {
+    resetForm();
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateId]);
 
-  useEffect(() => {
-    setAdvancedParams(ADVANCED_EXAMPLES[advancedType as keyof typeof ADVANCED_EXAMPLES] ?? "");
-  }, [advancedType]);
+  const startEdit = (rule: Rule) => {
+    const params = isRecord(rule.params) ? rule.params : {};
+    setEditingId(rule.id);
+    setField(rule.field);
 
-  const add = async (event: FormEvent) => {
+    switch (rule.type) {
+      case "seq": {
+        setMechanism("seq");
+        setPrefix(paramString(params.prefix, ""));
+        setStart(paramString(params.start, "1"));
+        const stepValue = Number(params.step);
+        setDirection(Number.isFinite(stepValue) && stepValue < 0 ? "decrease" : "increase");
+        setStep(Number.isFinite(stepValue) ? String(Math.abs(stepValue)) : "1");
+        break;
+      }
+      case "int_range":
+      case "decimal_range": {
+        setMechanism("range");
+        setRangeType(rule.type);
+        setMin(paramString(params.min, "1"));
+        setMax(paramString(params.max, "100"));
+        setDecimals(paramString(params.decimals, "2"));
+        break;
+      }
+      case "choice":
+      case "weighted": {
+        setMechanism("list");
+        setListType(rule.type);
+        if (rule.type === "choice") {
+          const values = Array.isArray(params.values) ? params.values : [];
+          setValuesText(values.map((value) => String(value)).join(", "));
+        } else {
+          const values = isRecord(params.values) ? params.values : {};
+          setValuesText(
+            Object.entries(values)
+              .map(([name, weight]) => `${name}:${String(weight)}`)
+              .join(", "),
+          );
+        }
+        break;
+      }
+      case "ref": {
+        setMechanism("ref");
+        setRefField(paramString(params.ref_field, "ClOrdID"));
+        setRefTemplate(paramString(params.template_id, ""));
+        setRefMode(params.mode === "random" ? "random" : "previous");
+        setRefLookback(paramString(params.max_lookback, "1000"));
+        break;
+      }
+      default: {
+        setMechanism("advanced");
+        setAdvancedType(rule.type);
+        setAdvancedParams(JSON.stringify(params, null, 2));
+        break;
+      }
+    }
+
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const save = async (event: FormEvent) => {
     event.preventDefault();
     const built = buildRule(
       mechanism,
@@ -239,35 +315,39 @@ export default function RulesManager({
       refTemplate,
       refMode,
       refLookback,
-      refPrefix,
-      refStart,
-      refStep,
     );
     if ("error" in built) {
       notify(built.error, "error");
       return;
     }
-    setAdding(true);
+    setSaving(true);
     try {
-      await api.createRule({
+      const input = {
         template_id: templateId,
         field: field.trim(),
         type: built.type,
         params: built.params,
-      });
-      setField("");
-      notify("Rule added");
+      };
+      if (editingId) {
+        await api.updateRule(editingId, input);
+        notify("Rule updated");
+      } else {
+        await api.createRule(input);
+        notify("Rule added");
+      }
+      resetForm();
       await load();
     } catch (err) {
       notify(errorMessage(err), "error");
     } finally {
-      setAdding(false);
+      setSaving(false);
     }
   };
 
   const remove = async (rule: Rule) => {
     try {
       await api.deleteRule(rule.id);
+      if (editingId === rule.id) resetForm();
       notify("Rule deleted");
       await load();
     } catch (err) {
@@ -310,7 +390,10 @@ export default function RulesManager({
                     {ruleSummary(rule)}
                   </Box>
                 </TableCell>
-                <TableCell align="right">
+                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                  <Button size="small" onClick={() => startEdit(rule)}>
+                    Edit
+                  </Button>
                   <Button size="small" color="error" onClick={() => void remove(rule)}>
                     Delete
                   </Button>
@@ -331,11 +414,11 @@ export default function RulesManager({
         </TableContainer>
       </Paper>
 
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mt: 2 }}>
+      <Paper ref={formRef} variant="outlined" sx={{ p: 2, borderRadius: 2, mt: 2 }}>
         <Typography variant="subtitle2" fontWeight={700} gutterBottom>
-          Add rule
+          {editingId ? "Edit rule" : "Add rule"}
         </Typography>
-        <Box component="form" onSubmit={add}>
+        <Box component="form" onSubmit={save}>
           <Stack spacing={2}>
             <Box
               sx={{
@@ -490,7 +573,7 @@ export default function RulesManager({
                   sx={{
                     display: "grid",
                     gap: 2,
-                    gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+                    gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)" },
                   }}
                 >
                   <TextField
@@ -498,6 +581,7 @@ export default function RulesManager({
                     value={refField}
                     onChange={(event) => setRefField(event.target.value)}
                     size="small"
+                    fullWidth
                     helperText="e.g. ClOrdID"
                   />
                   <TextField
@@ -506,6 +590,7 @@ export default function RulesManager({
                     value={refTemplate}
                     onChange={(event) => setRefTemplate(event.target.value)}
                     size="small"
+                    fullWidth
                     helperText="Which prior message supplies the id"
                   >
                     <MenuItem value="">Any message with the field</MenuItem>
@@ -515,58 +600,39 @@ export default function RulesManager({
                       </MenuItem>
                     ))}
                   </TextField>
+                </Box>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gap: 2,
+                    gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)" },
+                  }}
+                >
                   <TextField
                     select
                     label="Source"
                     value={refMode}
                     onChange={(event) => setRefMode(event.target.value as "previous" | "random")}
                     size="small"
+                    fullWidth
                   >
                     <MenuItem value="previous">Previous order</MenuItem>
                     <MenuItem value="random">Random prior order</MenuItem>
                   </TextField>
-                </Box>
-                <Box
-                  sx={{
-                    display: "grid",
-                    gap: 2,
-                    gridTemplateColumns: { xs: "1fr", sm: "repeat(4, 1fr)" },
-                  }}
-                >
                   <TextField
                     label="Max lookback"
                     type="number"
                     value={refLookback}
                     onChange={(event) => setRefLookback(event.target.value)}
                     size="small"
+                    fullWidth
                     inputProps={{ min: 1, step: 1 }}
-                  />
-                  <TextField
-                    label="Fallback prefix"
-                    value={refPrefix}
-                    onChange={(event) => setRefPrefix(event.target.value)}
-                    size="small"
-                    helperText="Used for previews"
-                  />
-                  <TextField
-                    label="Fallback start"
-                    type="number"
-                    value={refStart}
-                    onChange={(event) => setRefStart(event.target.value)}
-                    size="small"
-                  />
-                  <TextField
-                    label="Fallback step"
-                    type="number"
-                    value={refStep}
-                    onChange={(event) => setRefStep(event.target.value)}
-                    size="small"
                   />
                 </Box>
                 <Typography variant="caption" color="text.secondary">
                   Fills a field (for example OrigClOrdID / tag 41) with a previously generated
-                  ClOrdID from the same shard. Fallback values are used when previewing a
-                  message in isolation.
+                  ClOrdID from the same shard. Live generation skips the message when no prior
+                  reference is available.
                 </Typography>
               </Stack>
             )}
@@ -583,7 +649,13 @@ export default function RulesManager({
                   select
                   label="Kind"
                   value={advancedType}
-                  onChange={(event) => setAdvancedType(event.target.value)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setAdvancedType(value);
+                    setAdvancedParams(
+                      ADVANCED_EXAMPLES[value as keyof typeof ADVANCED_EXAMPLES] ?? "",
+                    );
+                  }}
                   size="small"
                 >
                   {ADVANCED_TYPES.map((value) => (
@@ -605,11 +677,16 @@ export default function RulesManager({
               </Box>
             )}
 
-            <Box>
-              <Button type="submit" variant="contained" disabled={adding}>
-                {adding ? "Adding..." : "Add rule"}
+            <Stack direction="row" spacing={1}>
+              <Button type="submit" variant="contained" disabled={saving}>
+                {saving ? "Saving..." : editingId ? "Save rule" : "Add rule"}
               </Button>
-            </Box>
+              {editingId && (
+                <Button variant="outlined" onClick={resetForm} disabled={saving}>
+                  Cancel
+                </Button>
+              )}
+            </Stack>
           </Stack>
         </Box>
       </Paper>

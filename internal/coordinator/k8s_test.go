@@ -486,3 +486,29 @@ func TestBuildJobMountsCaptureScriptConfigMap(t *testing.T) {
 		t.Errorf("capture-script volume = %#v, want configmap my-capture-script", vol.VolumeSource)
 	}
 }
+
+func TestBuildJobMountsLMEKeySecret(t *testing.T) {
+	spec := testWorkerSpec()
+	spec.LMEKeySecret = "lme-key"
+	spec.LMEKeySecretKey = "public.pem"
+	spec.Env["LME_PUBLIC_KEY_FILE"] = "/etc/lme/public.pem"
+	k := NewK8sOrchestrator(fake.NewClientset())
+
+	job := k.buildJob(spec)
+	pod := job.Spec.Template
+	worker := findContainer(t, pod.Spec.Containers, "worker")
+
+	if got := findEnv(t, worker.Env, "LME_PUBLIC_KEY_FILE").Value; got != "/etc/lme/public.pem" {
+		t.Errorf("LME_PUBLIC_KEY_FILE = %q, want /etc/lme/public.pem", got)
+	}
+	if got := findMount(t, worker.VolumeMounts, "lme-key"); got.MountPath != "/etc/lme" {
+		t.Errorf("lme-key mount = %q, want /etc/lme", got.MountPath)
+	}
+	vol := findVolume(t, pod.Spec.Volumes, "lme-key")
+	if vol.Secret == nil || vol.Secret.SecretName != "lme-key" {
+		t.Fatalf("lme-key volume = %#v, want secret lme-key", vol.VolumeSource)
+	}
+	if len(vol.Secret.Items) != 1 || vol.Secret.Items[0].Key != "public.pem" || vol.Secret.Items[0].Path != "public.pem" {
+		t.Errorf("lme-key items = %#v, want public.pem -> public.pem", vol.Secret.Items)
+	}
+}

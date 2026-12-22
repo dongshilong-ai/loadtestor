@@ -228,3 +228,25 @@ func TestJobNameSanitizes(t *testing.T) {
 		t.Errorf("JobName %q contains invalid characters", got)
 	}
 }
+
+func TestBuildWorkerJobSpecLiveModeAndKey(t *testing.T) {
+	opts := sampleOptions()
+	opts.WorkerMode = "live"
+	opts.LMEKeySecret = "lme-key"
+	spec, err := BuildWorkerJobSpec(sampleRun(), sampleShards(), opts)
+	if err != nil {
+		t.Fatalf("BuildWorkerJobSpec: %v", err)
+	}
+	if spec.Env["WORKER_MODE"] != "live" {
+		t.Errorf("WORKER_MODE = %q, want live", spec.Env["WORKER_MODE"])
+	}
+	if spec.Env["LME_PUBLIC_KEY_FILE"] != "/etc/lme/public.pem" {
+		t.Errorf("LME_PUBLIC_KEY_FILE = %q, want /etc/lme/public.pem", spec.Env["LME_PUBLIC_KEY_FILE"])
+	}
+	if spec.LMEKeySecret != "lme-key" {
+		t.Errorf("LMEKeySecret = %q, want lme-key", spec.LMEKeySecret)
+	}
+	if spec.LMEKeySecretKey != "public.pem" {
+		t.Errorf("LMEKeySecretKey = %q, want public.pem", spec.LMEKeySecretKey)
+	}
+}

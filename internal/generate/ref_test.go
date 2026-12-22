@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"errors"
 	"strconv"
 	"testing"
 
@@ -73,8 +74,8 @@ func TestApplyRuleRefFallback(t *testing.T) {
 	}
 
 	noFallback := model.Rule{Field: "OrigClOrdID", Type: "ref", Params: map[string]any{}}
-	if got := ApplyRule(noFallback, Context{Index: 3}, nil); got != nil {
-		t.Fatalf("got %v, want nil without fallback", got)
+	if got := ApplyRule(noFallback, Context{Index: 3}, nil); !errors.Is(got.(error), ErrNoReference) {
+		t.Fatalf("got %v, want ErrNoReference without fallback", got)
 	}
 }
 
@@ -197,7 +198,13 @@ func TestMixResolverNoPrior(t *testing.T) {
 		},
 	}
 	got := ApplyRule(refRule, Context{Seed: refTestSeed, Shard: refTestShard, Index: 0, Ref: resolver}, nil)
+	err, ok := got.(error)
+	if !ok || !errors.Is(err, ErrNoReference) {
+		t.Fatalf("live generation got %v, want ErrNoReference", got)
+	}
+
+	got = ApplyRule(refRule, Context{Seed: refTestSeed, Shard: refTestShard, Index: 0}, nil)
 	if got != "FB1" {
-		t.Fatalf("fallback got %v, want FB1", got)
+		t.Fatalf("preview fallback got %v, want FB1", got)
 	}
 }

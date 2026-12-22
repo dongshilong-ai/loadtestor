@@ -910,6 +910,28 @@ func TestPlanRunPerProtocolFilterAbsent(t *testing.T) {
 	}
 }
 
+func TestPlanRunEstimateJSONBinaryFrameSize(t *testing.T) {
+	fs := newFakeStore()
+	fs.templates[tmplID2] = store.TemplateRecord{ID: tmplID2, Name: "logout", Protocol: "lme", Body: `{"MsgType":6,"SessionStatus":4}`}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "bin", Items: []model.MixItem{{TemplateID: tmplID2, Weight: 1}}}
+	h := NewRouterWithRuns(fs, nil)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_messages":10,"worker_count":1,"seed":1,"mix_id":"`+mixID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	bin, ok := got.ByProtocol["BIN"]
+	if !ok {
+		t.Fatal("by_protocol missing BIN")
+	}
+	// A Logout with SessionStatus has 53 header + 1 body + 4 checksum bytes.
+	if bin.AvgMessageBytes != 58 {
+		t.Fatalf("BIN avg_message_bytes = %v, want 58", bin.AvgMessageBytes)
+	}
+}
+
 func TestPlanRunPerProtocolNoMix(t *testing.T) {
 	h := NewRouterWithRuns(newFakeStore(), nil)
 
@@ -933,5 +955,35 @@ func TestPlanRunPerProtocolNoMix(t *testing.T) {
 		if p.Messages != 0 || p.AvgMessageBytes != 0 || p.EstPayloadBytes != 0 || p.EstPcapBytes != 0 {
 			t.Errorf("%s should be zero, got %+v", key, p)
 		}
+	}
+}
+
+func TestPlanRunSkipsSamplesWithoutReference(t *testing.T) {
+	fs := newFakeStore()
+	const amendBody = `{"MsgType":13,"ClientOrderID":"{ClOrdID}","OriginalClientOrderID":"{OrigClOrdID}","SecurityID":{SecurityID},"Side":{Side}}`
+	fs.templates[tmplID2] = store.TemplateRecord{ID: tmplID2, Name: "amend-only", Protocol: "lme", Body: amendBody}
+	fs.rules["r1"] = store.RuleRecord{ID: "r1", TemplateID: tmplID2, Field: "ClOrdID", Type: "seq", Params: map[string]any{"prefix": "AMD", "start": 1.0, "step": 1.0}}
+	fs.rules["r2"] = store.RuleRecord{ID: "r2", TemplateID: tmplID2, Field: "OrigClOrdID", Type: "ref", Params: map[string]any{
+		"ref_field": "ClOrdID", "template_id": "11111111-1111-4111-8111-000000000004",
+		"mode": "previous", "max_lookback": 1000.0,
+		"fallback_prefix": "FB", "fallback_start": 1.0, "fallback_step": 1.0,
+	}}
+	fs.rules["r3"] = store.RuleRecord{ID: "r3", TemplateID: tmplID2, Field: "SecurityID", Type: "choice", Params: map[string]any{"values": []any{"1001"}}}
+	fs.rules["r4"] = store.RuleRecord{ID: "r4", TemplateID: tmplID2, Field: "Side", Type: "choice", Params: map[string]any{"values": []any{"1"}}}
+	fs.mixes[mixID] = store.MixRecord{ID: mixID, Name: "amend-only", Items: []model.MixItem{{TemplateID: tmplID2, Weight: 1}}}
+
+	h := NewRouterWithRuns(fs, nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/runs/plan",
+		`{"target_messages":10,"worker_count":1,"seed":1,"mix_id":"`+mixID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	got := decode[planResp](t, rec)
+	bin, ok := got.ByProtocol["BIN"]
+	if !ok {
+		t.Fatal("by_protocol missing BIN")
+	}
+	if bin.AvgMessageBytes != 0 || bin.EstPayloadBytes != 0 || bin.EstPcapBytes != 0 {
+		t.Fatalf("BIN estimate = %+v, want zero (no referencable messages)", bin)
 	}
 }

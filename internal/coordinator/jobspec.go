@@ -24,6 +24,9 @@ type Options struct {
 	APIBaseURL             string // required: worker claim API base URL
 	CaptureScriptConfigMap string // optional: ConfigMap with capture.sh
 	BackoffLimit           int32  // default 0
+	WorkerMode             string // "simulate" or "live"; empty leaves the worker default
+	LMEKeySecret           string // optional: Secret containing the LME RSA public key
+	LMEKeySecretKey        string // key within LMEKeySecret, default "public.pem"
 }
 
 // WorkerJobSpec is the cluster-independent description of a worker Job. A
@@ -44,6 +47,9 @@ type WorkerJobSpec struct {
 	APIBaseURL             string
 	CaptureScriptConfigMap string
 	BackoffLimit           int32
+	WorkerMode             string
+	LMEKeySecret           string
+	LMEKeySecretKey        string
 	Env                    map[string]string
 }
 
@@ -77,6 +83,23 @@ func BuildWorkerJobSpec(run model.Run, shards []model.Shard, o Options) (WorkerJ
 	}
 
 	o = o.withDefaults()
+	if o.LMEKeySecret != "" && o.LMEKeySecretKey == "" {
+		o.LMEKeySecretKey = "public.pem"
+	}
+
+	env := map[string]string{
+		"RUN_ID":                run.ID,
+		"API_BASE_URL":          o.APIBaseURL,
+		"CAPTURE_DIR":           o.CaptureDir,
+		"CAPTURE_ENDPOINT_FILE": "/run/loadtest/endpoint",
+		"CAPTURE_READY_FILE":    "/run/loadtest/capture-ready",
+	}
+	if o.WorkerMode != "" {
+		env["WORKER_MODE"] = o.WorkerMode
+	}
+	if o.LMEKeySecret != "" {
+		env["LME_PUBLIC_KEY_FILE"] = "/etc/lme/" + o.LMEKeySecretKey
+	}
 
 	shardsCopy := append([]model.Shard(nil), shards...)
 	parallelism := int32(len(shards))
@@ -95,13 +118,10 @@ func BuildWorkerJobSpec(run model.Run, shards []model.Shard, o Options) (WorkerJ
 		APIBaseURL:             o.APIBaseURL,
 		CaptureScriptConfigMap: o.CaptureScriptConfigMap,
 		BackoffLimit:           o.BackoffLimit,
-		Env: map[string]string{
-			"RUN_ID":                run.ID,
-			"API_BASE_URL":          o.APIBaseURL,
-			"CAPTURE_DIR":           o.CaptureDir,
-			"CAPTURE_ENDPOINT_FILE": "/run/loadtest/endpoint",
-			"CAPTURE_READY_FILE":    "/run/loadtest/capture-ready",
-		},
+		WorkerMode:             o.WorkerMode,
+		LMEKeySecret:           o.LMEKeySecret,
+		LMEKeySecretKey:        o.LMEKeySecretKey,
+		Env:                    env,
 	}
 	return spec, nil
 }

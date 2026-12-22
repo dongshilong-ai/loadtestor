@@ -31,6 +31,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s-workers-%s" (include "loadtest.fullname" .) $suffix | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "loadtest.lmeKeySecretName" -}}
+{{- default (printf "%s-lme-key" (include "loadtest.fullname" .)) .Values.worker.lmeExistingSecret -}}
+{{- end -}}
+
 {{- define "loadtest.pgSecretName" -}}
 {{- if .Values.api.existingPgSecret -}}
 {{- .Values.api.existingPgSecret -}}

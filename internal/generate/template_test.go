@@ -51,6 +51,42 @@ func TestParseFixedSuffixLiteral(t *testing.T) {
 	}
 }
 
+func TestParseJSONTemplate(t *testing.T) {
+	body := `{"MsgType":12,"ClientOrderID":"{ClOrdID}","SecurityID":{SecurityID},"Text":"a { literal } brace"}`
+	toks, err := ParseTemplate(body)
+	if err != nil {
+		t.Fatalf("ParseTemplate: %v", err)
+	}
+	values := map[string]string{"ClOrdID": "1", "SecurityID": "1001"}
+	var got strings.Builder
+	for _, tok := range toks {
+		got.WriteString(tok.Text)
+		if tok.Placeholder != "" {
+			got.WriteString(values[tok.Placeholder])
+		}
+	}
+	want := `{"MsgType":12,"ClientOrderID":"1","SecurityID":1001,"Text":"a { literal } brace"}`
+	if got.String() != want {
+		t.Fatalf("got %q, want %q", got.String(), want)
+	}
+}
+
+func TestParseJSONTemplateLeavesUnknownBraces(t *testing.T) {
+	body := `{"MsgType":6,"Text":"{not json placeholder?}"}`
+	toks, err := ParseTemplate(body)
+	if err != nil {
+		t.Fatalf("ParseTemplate: %v", err)
+	}
+	var got strings.Builder
+	for _, tok := range toks {
+		got.WriteString(tok.Text)
+		got.WriteString(tok.Placeholder)
+	}
+	if got.String() != body {
+		t.Fatalf("got %q, want %q", got.String(), body)
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	if _, err := ParseTemplate("11={ClOrdID"); err == nil {
 		t.Fatal("expected error for unmatched {")

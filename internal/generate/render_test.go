@@ -1,6 +1,7 @@
 package generate
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -113,5 +114,42 @@ func TestRenderParseErrorReturnsError(t *testing.T) {
 	_, err := Render(tmpl, map[string]model.Rule{}, Context{}, nil)
 	if err == nil {
 		t.Fatal("expected parse error")
+	}
+}
+
+func TestRenderNoReferenceWhenResolverFindsNothing(t *testing.T) {
+	tmpl := model.Template{Body: "35=D\x0111={OrigClOrdID}"}
+	rules := map[string]model.Rule{
+		"OrigClOrdID": {
+			Field: "OrigClOrdID",
+			Type:  "ref",
+			Params: map[string]any{
+				"ref_field":       "ClOrdID",
+				"template_id":     "neworder",
+				"mode":            "previous",
+				"fallback_prefix": "FB",
+				"fallback_start":  1.0,
+				"fallback_step":   1.0,
+			},
+		},
+	}
+	noPrior := func(Context, string, string, string, int64) (any, bool) { return nil, false }
+	if _, err := Render(tmpl, rules, Context{Ref: noPrior}, nil); !errors.Is(err, ErrNoReference) {
+		t.Fatalf("Render with resolver = %v, want ErrNoReference", err)
+	}
+	got, err := Render(tmpl, rules, Context{Ref: noPrior, AllowFallback: true}, nil)
+	if err != nil {
+		t.Fatalf("preview Render with resolver: %v", err)
+	}
+	if got != "35=D\x0111=FB1" {
+		t.Fatalf("preview Render with resolver = %q, want fallback FB1", got)
+	}
+
+	got, err = Render(tmpl, rules, Context{Index: 0}, nil)
+	if err != nil {
+		t.Fatalf("preview Render: %v", err)
+	}
+	if got != "35=D\x0111=FB1" {
+		t.Fatalf("preview Render = %q, want fallback FB1", got)
 	}
 }

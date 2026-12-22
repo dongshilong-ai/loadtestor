@@ -17,4 +17,5 @@ data:
   "pollIntervalSeconds" (int .Values.worker.pollIntervalSeconds)
   "requestTimeoutSeconds" (int .Values.worker.requestTimeoutSeconds)
   "simulateMaxMessages" (int .Values.worker.simulateMaxMessages)
+  "lmePublicKeyFile" (ternary "/etc/lme/public.pem" "" (not (empty (or .Values.worker.lmePublicKey .Values.worker.lmeExistingSecret))))
   | toJson | indent 4 }}
